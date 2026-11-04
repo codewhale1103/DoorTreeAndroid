@@ -389,7 +389,7 @@ private fun HomeRequestsSection(
             Text(text = L("home.my_requests"), color = DoorTreeTheme.textPrimary)
         }
 
-        if (tenantDataStore.maintenanceRequests.isEmpty()) {
+        if (tenantDataStore.maintenanceRequests.isEmpty() && !tenantDataStore.isLoadingMaintenanceRequests && tenantDataStore.maintenanceRequestsError == null) {
             SectionPlaceholder(
                 systemName = "wrench.and.screwdriver",
                 title = "No maintenance requests yet",
@@ -397,7 +397,7 @@ private fun HomeRequestsSection(
             )
         } else {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                tenantDataStore.maintenanceRequests.forEach { request ->
+                tenantDataStore.visibleMaintenanceRequests.forEach { request ->
                     DismissiblePendingRequestRow(
                         request = request,
                         onClick = { onOpenRequest(request) },
@@ -408,6 +408,8 @@ private fun HomeRequestsSection(
                 }
             }
         }
+
+        RequestPaginationControls(tenantDataStore)
 
         Text(
             text = L("home.new_maintenance_request"),

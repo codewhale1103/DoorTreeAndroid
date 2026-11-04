@@ -37,6 +37,8 @@ import codewhale.doortreeandroid.ui.theme.DoorTreeTheme
 
 @Composable
 fun ChatView(tenantDataStore: TenantDataStore) {
+    var files by remember { mutableStateOf<List<PendingChatAttachment>>(emptyList()) }
+    var isPreparingAttachments by remember { mutableStateOf(false) }
     var draftMessage by remember { mutableStateOf("") }
     var sendError by remember { mutableStateOf<String?>(null) }
     var isSending by remember { mutableStateOf(false) }
@@ -122,6 +124,7 @@ fun ChatView(tenantDataStore: TenantDataStore) {
                 }
             }
 
+            ChatAttachmentDrafts(files, isSending) { id -> files = files.filterNot { it.id == id } }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -130,6 +133,7 @@ fun ChatView(tenantDataStore: TenantDataStore) {
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                ChatAttachmentPicker(files, { files = it }, isSending) { isPreparingAttachments = it }
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -138,6 +142,7 @@ fun ChatView(tenantDataStore: TenantDataStore) {
                 ) {
                     BasicTextField(
                         value = draftMessage,
+                        enabled = !isSending,
                         onValueChange = {
                             draftMessage = it
                             if (sendError != null) {
@@ -159,24 +164,25 @@ fun ChatView(tenantDataStore: TenantDataStore) {
                     modifier = Modifier
                         .size(48.dp)
                         .then(
-                            if (draftMessage.trim().isNotEmpty() && !isSending) {
+                            if ((draftMessage.isNotBlank() || files.isNotEmpty()) && !isSending && !isPreparingAttachments) {
                                 Modifier.background(DoorTreeTheme.primaryGradient, CircleShape)
                             } else {
                                 Modifier.background(DoorTreeTheme.backgroundSecondary, CircleShape)
                             }
                         )
                         .clickable(
-                            enabled = draftMessage.trim().isNotEmpty() && !isSending
+                            enabled = (draftMessage.isNotBlank() || files.isNotEmpty()) && !isSending && !isPreparingAttachments
                         ) {
                             val message = draftMessage.trim()
-                            if (message.isEmpty()) return@clickable
+                            if (message.isEmpty() && files.isEmpty()) return@clickable
                             isSending = true
                             sendError = null
                             coroutineScope.launch {
                                 runCatching {
-                                    tenantDataStore.sendChatMessage(message)
+                                    tenantDataStore.sendChatMessage(message, files)
                                 }.onSuccess {
                                     draftMessage = ""
+                                    files = emptyList()
                                 }.onFailure { error ->
                                     sendError = error.message ?: L("chat.error.send")
                                 }
@@ -185,7 +191,8 @@ fun ChatView(tenantDataStore: TenantDataStore) {
                         },
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(systemIcon("arrow.up"), contentDescription = null, tint = DoorTreeTheme.textPrimary)
+                    if (isSending) androidx.compose.material3.CircularProgressIndicator(Modifier.size(20.dp))
+                    else Icon(systemIcon("arrow.up"), contentDescription = L("Send message"), tint = DoorTreeTheme.textPrimary)
                 }
             }
 
@@ -257,13 +264,16 @@ private fun ChatBubble(
     if (message.sender == ChatParticipant.Tenant) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
             Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
+                Column {
+                if (message.text.isNotBlank()) Text(
                     text = message.text,
                     color = DoorTreeTheme.textPrimary,
                     modifier = Modifier
                         .liquidGlassSurface(cornerRadius = 22.dp, tint = DoorTreeTheme.gradientStart.copy(alpha = 0.92f))
                         .padding(horizontal = 16.dp, vertical = 14.dp)
                 )
+                ChatAttachmentsView(message.attachments)
+                }
                 Text(text = message.timestamp, color = DoorTreeTheme.textSecondary)
             }
         }
@@ -278,7 +288,8 @@ private fun ChatBubble(
                 Text(text = managerInitials, color = DoorTreeTheme.textPrimary)
             }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
+                Column {
+                if (message.text.isNotBlank()) Text(
                     text = message.text,
                     color = DoorTreeTheme.textPrimary,
                     modifier = Modifier
@@ -289,6 +300,8 @@ private fun ChatBubble(
                         .liquidGlassSurface(cornerRadius = 22.dp)
                         .padding(horizontal = 16.dp, vertical = 14.dp)
                 )
+                ChatAttachmentsView(message.attachments)
+                }
                 Text(text = message.timestamp, color = DoorTreeTheme.textSecondary)
             }
         }

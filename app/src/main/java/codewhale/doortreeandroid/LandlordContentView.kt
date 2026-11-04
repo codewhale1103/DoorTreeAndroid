@@ -420,6 +420,8 @@ private fun LandlordConversationScreen(id: String, store: LandlordDataStore) {
     val conversation = store.conversations.firstOrNull { it.id == id }
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
+    var files by remember(id) { mutableStateOf<List<PendingChatAttachment>>(emptyList()) }
+    var isPreparingAttachments by remember(id) { mutableStateOf(false) }
     var draft by remember(id) { mutableStateOf("") }
     var isSending by remember(id) { mutableStateOf(false) }
     var error by remember(id) { mutableStateOf<String?>(null) }
@@ -441,29 +443,31 @@ private fun LandlordConversationScreen(id: String, store: LandlordDataStore) {
         ) {
             items(conversation?.messages.orEmpty(), key = { it.id }) { message ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = if (message.isIncoming) Arrangement.Start else Arrangement.End) {
-                    Text(
-                        message.text,
-                        color = DoorTreeTheme.textPrimary,
-                        modifier = Modifier.fillMaxWidth(0.82f)
-                            .background(if (message.isIncoming) DoorTreeTheme.backgroundSecondary else DoorTreeTheme.gradientStart.copy(alpha = 0.22f), RoundedCornerShape(17.dp))
-                            .padding(12.dp)
-                    )
+                    Column(Modifier.fillMaxWidth(0.82f)
+                        .background(if (message.isIncoming) DoorTreeTheme.backgroundSecondary else DoorTreeTheme.gradientStart.copy(alpha = 0.22f), RoundedCornerShape(17.dp))
+                        .padding(12.dp)) {
+                        if (message.text.isNotBlank()) Text(message.text, color = DoorTreeTheme.textPrimary)
+                        ChatAttachmentsView(message.attachments)
+                    }
                 }
             }
         }
+        ChatAttachmentDrafts(files, isSending) { attachmentId -> files = files.filterNot { it.id == attachmentId } }
         Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(value = draft, onValueChange = { draft = it }, placeholder = { Text("Message") }, modifier = Modifier.weight(1f), maxLines = 4, shape = RoundedCornerShape(14.dp))
-            IconButton(enabled = !isSending && draft.isNotBlank(), onClick = {
+            ChatAttachmentPicker(files, { files = it }, isSending) { isPreparingAttachments = it }
+            OutlinedTextField(enabled = !isSending, value = draft, onValueChange = { draft = it }, placeholder = { Text("Message") }, modifier = Modifier.weight(1f), maxLines = 4, shape = RoundedCornerShape(14.dp))
+            IconButton(enabled = !isSending && !isPreparingAttachments && (draft.isNotBlank() || files.isNotEmpty()), onClick = {
                 val text = draft
                 isSending = true
                 scope.launch {
-                    runCatching { store.sendMessage(id, text) }
-                        .onSuccess { draft = "" }
+                    runCatching { store.sendMessage(id, text, files) }
+                        .onSuccess { draft = ""; files = emptyList() }
                         .onFailure { error = it.localizedMessage ?: "Please try again." }
                     isSending = false
                 }
             }) {
-                Icon(systemIcon("paperplane.fill"), contentDescription = "Send message", tint = DoorTreeTheme.gradientStart)
+                if (isSending) androidx.compose.material3.CircularProgressIndicator(Modifier.size(20.dp))
+                else Icon(systemIcon("paperplane.fill"), contentDescription = "Send message", tint = DoorTreeTheme.gradientStart)
             }
         }
     }

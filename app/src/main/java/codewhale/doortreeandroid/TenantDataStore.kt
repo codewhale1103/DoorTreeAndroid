@@ -548,6 +548,16 @@ class TenantDataStore(
         private set
     var maintenanceRequests by mutableStateOf<List<MaintenanceRequestItem>>(emptyList())
         private set
+    var visibleMaintenanceRequestCount by mutableStateOf(4)
+        private set
+    var isLoadingMaintenanceRequests by mutableStateOf(false)
+        private set
+    var maintenanceRequestsError by mutableStateOf<String?>(null)
+        private set
+    private var maintenanceRequestPager: TenantRequestPager? = null
+    val visibleMaintenanceRequests get() = maintenanceRequests.take(visibleMaintenanceRequestCount)
+    val canShowMoreMaintenanceRequests get() = visibleMaintenanceRequestCount < maintenanceRequests.size || maintenanceRequestPager?.hasMore == true || maintenanceRequestsError != null
+
     var chatSections by mutableStateOf<List<ChatSection>>(emptyList())
         private set
     var interacTransferDetails by mutableStateOf<InteracTransferDetails?>(null)
@@ -1454,6 +1464,55 @@ class TenantDataStore(
         }
     }
 
+    private fun parseRequestRows(rows: List<RequestPageRow>): List<MaintenanceRequestItem> = rows.flatMap { row ->
+        val (year, month, day) = row.day.split('/')
+        val root = buildJsonObject { put(year, buildJsonObject { put(month, buildJsonObject { put(day, buildJsonObject { put(row.id, row.values) }) }) }) }
+        MaintenanceRequestParser.parseRequestsRoot(root)
+    }
+
+    private suspend fun loadMaintenanceRequestPage(uid: String) {
+        val pager = TenantRequestPager.firebase(uid, restClient) { authSession.ensureValidIdToken() ?: error(L("maintenance.submit_error.sign_in")) }
+        maintenanceRequestPager = pager
+        maintenanceRequests = emptyList()
+        visibleMaintenanceRequestCount = 4
+        isLoadingMaintenanceRequests = true
+        maintenanceRequestsError = null
+        try {
+            val rows = pager.nextPage()
+            if (activeUid == uid && maintenanceRequestPager === pager) maintenanceRequests = parseRequestRows(rows)
+        } catch (_: Exception) {
+            if (activeUid == uid && maintenanceRequestPager === pager) maintenanceRequestsError = L("requests.page_error")
+        } finally {
+            if (maintenanceRequestPager === pager) isLoadingMaintenanceRequests = false
+        }
+    }
+
+    suspend fun showMoreMaintenanceRequests() {
+        val uid = activeUid ?: return
+        val pager = maintenanceRequestPager ?: return
+        if (isLoadingMaintenanceRequests) return
+        if (visibleMaintenanceRequestCount < maintenanceRequests.size) {
+            visibleMaintenanceRequestCount = minOf(visibleMaintenanceRequestCount + 4, maintenanceRequests.size)
+            return
+        }
+        if (!pager.hasMore) return
+        isLoadingMaintenanceRequests = true
+        maintenanceRequestsError = null
+        try {
+            val rows = pager.nextPage()
+            if (activeUid != uid || maintenanceRequestPager !== pager) return
+            val existing = maintenanceRequests.map { it.id }.toSet()
+            maintenanceRequests = maintenanceRequests + parseRequestRows(rows).filterNot { it.id in existing }
+            visibleMaintenanceRequestCount = maxOf(4, maintenanceRequests.size)
+        } catch (_: Exception) {
+            if (activeUid == uid && maintenanceRequestPager === pager) maintenanceRequestsError = L("requests.page_error")
+        } finally {
+            if (maintenanceRequestPager === pager) isLoadingMaintenanceRequests = false
+        }
+    }
+
+    fun showLessMaintenanceRequests() { visibleMaintenanceRequestCount = 4 }
+
     suspend fun submitMaintenanceRequest(
         category: MaintenanceCategory,
         customCategoryName: String,
@@ -1564,11 +1623,11 @@ class TenantDataStore(
         refresh()
     }
 
-    suspend fun sendChatMessage(rawText: String) {
+    suspend fun sendChatMessage(rawText: String, files: List<PendingChatAttachment> = emptyList()) {
         val uid = activeUid ?: throw IllegalStateException(L("maintenance.submit_error.sign_in"))
         val record = tenantRecord ?: throw IllegalStateException(L("maintenance.submit_error.tenant_unavailable"))
         val text = rawText.trim()
-        if (text.isBlank()) {
+        if (text.isBlank() && files.isEmpty()) {
             return
         }
 
@@ -1583,6 +1642,8 @@ class TenantDataStore(
         val now = Instant.now()
         val timestamp = System.currentTimeMillis()
         val messageId = UUID.randomUUID().toString()
+        val attachments = ChatAttachmentService.upload(files, uid, landlordUid, messageId)
+        val preview = ChatAttachmentService.preview(text, attachments)
         val sentAt = now.toString()
         val participantName = propertyManagerName
         val tenantName = tenantProfile.name
@@ -1596,6 +1657,7 @@ class TenantDataStore(
             put("sentAt", JsonPrimitive(sentAt))
             put("text", JsonPrimitive(text))
             put("timestamp", JsonPrimitive(timestamp))
+            if (attachments.isNotEmpty()) put("attachments", buildJsonObject { attachments.forEachIndexed { index, item -> put("attachment$index", item.json()) } })
         }
         val landlordMessagePayload = buildJsonObject {
             put("read", JsonPrimitive(false))
@@ -1604,12 +1666,13 @@ class TenantDataStore(
             put("sentAt", JsonPrimitive(sentAt))
             put("text", JsonPrimitive(text))
             put("timestamp", JsonPrimitive(timestamp))
+            if (attachments.isNotEmpty()) put("attachments", buildJsonObject { attachments.forEachIndexed { index, item -> put("attachment$index", item.json()) } })
         }
 
         val updated = restClient.patchDatabaseRoot(
             idToken = idToken,
             body = buildJsonObject {
-                put("$tenantConversationPath/lastMessage", JsonPrimitive(text))
+                put("$tenantConversationPath/lastMessage", JsonPrimitive(preview))
                 put("$tenantConversationPath/lastMessageTimestamp", JsonPrimitive(timestamp))
                 put("$tenantConversationPath/participantId", JsonPrimitive(landlordUid))
                 put("$tenantConversationPath/participantName", JsonPrimitive(participantName))
@@ -1617,7 +1680,7 @@ class TenantDataStore(
                 put("$tenantConversationPath/unitNumber", JsonPrimitive(record.unitNumber))
                 put("$tenantConversationPath/updatedAt", JsonPrimitive(timestamp))
                 put("$tenantConversationPath/messages/$messageId", tenantMessagePayload)
-                put("$landlordConversationPath/lastMessage", JsonPrimitive(text))
+                put("$landlordConversationPath/lastMessage", JsonPrimitive(preview))
                 put("$landlordConversationPath/lastMessageTimestamp", JsonPrimitive(timestamp))
                 put("$landlordConversationPath/participantId", JsonPrimitive(uid))
                 put("$landlordConversationPath/participantName", JsonPrimitive(tenantName))
@@ -1907,6 +1970,11 @@ class TenantDataStore(
     }
 
     private suspend fun loadTenantRecord(uid: String, allowPendingSetupReconciliation: Boolean = true) {
+        maintenanceRequestPager = null
+        maintenanceRequests = emptyList()
+        visibleMaintenanceRequestCount = 4
+        isLoadingMaintenanceRequests = false
+        maintenanceRequestsError = null
         isLoading = true
         loadError = null
         debugMaintenanceRequestLog("loadTenantRecord start uid=$uid")
@@ -1937,7 +2005,8 @@ class TenantDataStore(
             return
         }
 
-        val snapshot = runCatching { restClient.fetchUser(uid, idToken) }.getOrNull()
+        val snapshot = runCatching { restClient.fetchTenantProfile(uid, idToken) }.getOrNull()
+        if (activeUid != uid) return
         val objectValue = snapshot.asJsonObjectOrNull()
         debugMaintenanceRequestLog("loadTenantRecord user snapshot keys=${objectValue?.keys?.sorted()?.joinToString(",").orEmpty()} raw=${snapshot?.toString() ?: "null"}")
         if (objectValue == null || objectValue.isEmpty()) {
@@ -2011,14 +2080,7 @@ class TenantDataStore(
             ?.let(::parseInteracRecipientSettings)
         landlordRentCollectionSettings = landlordSnapshot?.let(::parseLandlordRentCollectionSettings)
         landlordCompanyName = landlordSnapshot?.let(::parseLandlordCompanyName)
-        val maintenanceRequestsSnapshot = runCatching {
-            restClient.fetchMaintenanceRequests(uid, idToken)
-        }.getOrNull()
-        debugMaintenanceRequestLog("loadMaintenanceRequests raw=${maintenanceRequestsSnapshot?.toString() ?: "null"}")
-        maintenanceRequests = MaintenanceRequestParser.parseRequestsRoot(maintenanceRequestsSnapshot.asJsonObjectOrNull()) { message ->
-            debugMaintenanceRequestLog(message)
-        }
-        debugMaintenanceRequestLog("loadMaintenanceRequests parsed count=${maintenanceRequests.size} ids=${maintenanceRequests.joinToString(",") { it.id }}")
+        loadMaintenanceRequestPage(uid)
         val notificationSettings = objectValue["notificationSettings"].asJsonObjectOrNull()
         notificationPreferences = NotificationPreferences(
             paymentReminders = notificationSettings?.get("paymentReminders")?.jsonPrimitive?.booleanOrNull
@@ -2103,6 +2165,10 @@ class TenantDataStore(
     private fun reset() {
         stopObservingChatConversation()
         activeUid = null
+        maintenanceRequestPager = null
+        visibleMaintenanceRequestCount = 4
+        isLoadingMaintenanceRequests = false
+        maintenanceRequestsError = null
         tenantRecord = null
         rentEntries = emptyList()
         parkingEntries = emptyList()
@@ -2226,7 +2292,8 @@ class TenantDataStore(
         val parsedMessages = messagesNode.entries.mapNotNull { (messageId, value) ->
             val message = value as? JsonObject ?: return@mapNotNull null
             val text = message["text"].stringValue()
-            if (text.isBlank()) {
+            val attachments = ChatAttachment.parse(message["attachments"])
+            if (text.isBlank() && attachments.isEmpty()) {
                 return@mapNotNull null
             }
 
@@ -2239,6 +2306,7 @@ class TenantDataStore(
             }
             ParsedChatMessage(
                 item = ChatMessageItem(
+                    attachments = attachments,
                     id = messageId,
                     sender = sender,
                     text = text,
@@ -2290,7 +2358,8 @@ class TenantDataStore(
             val id = (messageId as? String)?.trim().orEmpty()
             val message = value as? Map<*, *> ?: return@mapNotNull null
             val text = (message["text"] as? String)?.trim().orEmpty()
-            if (id.isEmpty() || text.isEmpty()) {
+            val attachments = ChatAttachment.parse(message["attachments"])
+            if (id.isEmpty() || (text.isEmpty() && attachments.isEmpty())) {
                 return@mapNotNull null
             }
 
@@ -2306,6 +2375,7 @@ class TenantDataStore(
 
             ParsedChatMessage(
                 item = ChatMessageItem(
+                    attachments = attachments,
                     id = id,
                     sender = sender,
                     text = text,

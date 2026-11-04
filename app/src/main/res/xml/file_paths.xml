@@ -3,4 +3,6 @@
     <cache-path
         name="shared_pdfs"
         path="shared_pdfs/" />
+    <cache-path name="chat_captures" path="chat_captures/" />
+    <cache-path name="chat_attachments" path="chat_attachments/" />
 </paths>

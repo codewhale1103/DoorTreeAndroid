@@ -32,6 +32,7 @@ data class LandlordTenant(
 )
 
 data class LandlordMessage(
+    val attachments: List<ChatAttachment> = emptyList(),
     val id: String,
     val text: String,
     val sentAt: String,
@@ -169,14 +170,16 @@ class LandlordDataStore {
         start(uid)
     }
 
-    suspend fun sendMessage(participantUid: String, rawText: String) {
+    suspend fun sendMessage(participantUid: String, rawText: String, files: List<PendingChatAttachment> = emptyList()) {
         val uid = activeUid ?: return
         val text = rawText.trim()
-        if (text.isEmpty()) return
+        if (text.isEmpty() && files.isEmpty()) return
         val timestamp = System.currentTimeMillis()
         val sentAt = Instant.ofEpochMilli(timestamp).toString()
         val messageId = database.push().key ?: return
-        val tenantMessage = mapOf(
+        val attachments = ChatAttachmentService.upload(files, uid, participantUid, messageId)
+        val preview = ChatAttachmentService.preview(text, attachments)
+        val tenantMessage = mutableMapOf<String, Any>(
             "text" to text,
             "senderUserId" to uid,
             "senderRole" to "landlord",
@@ -184,16 +187,17 @@ class LandlordDataStore {
             "sentAt" to sentAt,
             "read" to false
         )
+        if (attachments.isNotEmpty()) tenantMessage["attachments"] = attachments.mapIndexed { index, item -> "attachment$index" to item.payload() }.toMap()
         val landlordPath = "users/$uid/messages/$participantUid"
         val tenantPath = "users/$participantUid/messages/$uid"
         database.updateChildren(mapOf(
             "$landlordPath/messages/$messageId" to tenantMessage.plus("read" to true),
-            "$landlordPath/lastMessage" to text,
+            "$landlordPath/lastMessage" to preview,
             "$landlordPath/lastMessageTimestamp" to timestamp,
             "$landlordPath/updatedAt" to timestamp,
             "$landlordPath/participantId" to participantUid,
             "$tenantPath/messages/$messageId" to tenantMessage,
-            "$tenantPath/lastMessage" to text,
+            "$tenantPath/lastMessage" to preview,
             "$tenantPath/lastMessageTimestamp" to timestamp,
             "$tenantPath/updatedAt" to timestamp,
             "$tenantPath/participantId" to uid
@@ -286,6 +290,7 @@ private fun parseTenants(value: Any?): List<LandlordTenant> = records(value).map
 private fun parseConversations(value: Any?, ownerUid: String): List<LandlordConversation> = records(value).map { (id, record) ->
     val messages = records(record["messages"]).map { (messageId, message) ->
         LandlordMessage(
+            attachments = ChatAttachment.parse(message["attachments"]),
             id = messageId,
             text = message.string("text"),
             sentAt = message.string("sentAt"),

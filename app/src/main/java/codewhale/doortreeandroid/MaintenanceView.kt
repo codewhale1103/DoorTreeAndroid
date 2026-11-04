@@ -38,7 +38,7 @@ fun MaintenanceView(
     onOpenRequest: (MaintenanceRequestItem) -> Unit
 ) {
     val context = LocalContext.current
-    val sortedActiveRequests = tenantDataStore.maintenanceRequests.sortedWith(
+    val sortedActiveRequests = tenantDataStore.visibleMaintenanceRequests.sortedWith(
         compareBy<MaintenanceRequestItem>({ it.sortDate == null }, { it.sortDate }, { it.id })
     )
     val pendingInvoiceNotificationCount = tenantDataStore.pendingInvoices.size
@@ -143,7 +143,7 @@ fun MaintenanceView(
                     color = DoorTreeTheme.textSecondary,
                     fontWeight = FontWeight.Bold
                 )
-                if (tenantDataStore.maintenanceRequests.isEmpty()) {
+                if (tenantDataStore.maintenanceRequests.isEmpty() && !tenantDataStore.isLoadingMaintenanceRequests && tenantDataStore.maintenanceRequestsError == null) {
                     SectionPlaceholder(
                         systemName = "wrench.and.screwdriver",
                         title = "No active requests",
@@ -168,6 +168,7 @@ fun MaintenanceView(
                                 }
                             )
                         }
+                        RequestPaginationControls(tenantDataStore)
                     }
                 }
             }

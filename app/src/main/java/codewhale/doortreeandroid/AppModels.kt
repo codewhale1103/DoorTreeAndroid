@@ -602,6 +602,7 @@ enum class ChatParticipant {
 }
 
 data class ChatMessageItem(
+    val attachments: List<ChatAttachment> = emptyList(),
     val id: String,
     val sender: ChatParticipant,
     val text: String,

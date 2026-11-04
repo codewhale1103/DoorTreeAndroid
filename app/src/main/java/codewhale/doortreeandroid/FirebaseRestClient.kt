@@ -1,6 +1,9 @@
 package codewhale.doortreeandroid
 
 import android.util.Log
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
@@ -114,6 +117,21 @@ class FirebaseRestClient {
     suspend fun fetchUser(uid: String, idToken: String): JsonElement? {
         val token = URLEncoder.encode(idToken, StandardCharsets.UTF_8.toString())
         return executeNullableJsonGet("${FirebaseConfig.databaseUrl}/users/$uid.json?auth=$token")
+    }
+
+    suspend fun fetchDatabaseKeys(path: String, idToken: String): List<String> {
+        val token = URLEncoder.encode(idToken, StandardCharsets.UTF_8.toString())
+        val node = executeNullableJsonGet("${FirebaseConfig.databaseUrl}/$path.json?auth=$token&shallow=true")
+        return (node as? JsonObject)?.keys?.toList().orEmpty()
+    }
+
+    suspend fun fetchTenantProfile(uid: String, idToken: String): JsonElement = coroutineScope {
+        val token = URLEncoder.encode(idToken, StandardCharsets.UTF_8.toString())
+        val keys = fetchDatabaseKeys("users/$uid", idToken).filter { it != "maintenance" }
+        val fields = keys.map { key -> async {
+            key to executeNullableJsonGet("${FirebaseConfig.databaseUrl}/users/$uid/$key.json?auth=$token")
+        } }.awaitAll()
+        JsonObject(fields.mapNotNull { (key, value) -> value?.let { key to it } }.toMap())
     }
 
     suspend fun fetchMaintenanceRequests(uid: String, idToken: String): JsonElement? {
