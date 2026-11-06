@@ -42,6 +42,8 @@ fun PayRentView(
     mode: PaymentViewMode = PaymentViewMode.Rent,
     onModeChange: (PaymentViewMode) -> Unit = {}
 ) {
+    var isLoadingOptions by remember { mutableStateOf(true) }
+    var optionsLoadError by remember { mutableStateOf<String?>(null) }
     var activeMode by remember { mutableStateOf(mode) }
     val hasParking = tenantDataStore.tenantRecord?.parkingInfo != null || tenantDataStore.parkingEntries.isNotEmpty()
     val isParkingMode = activeMode == PaymentViewMode.Parking
@@ -54,6 +56,7 @@ fun PayRentView(
     var transferDetails by remember { mutableStateOf<InteracTransferDetails?>(null) }
     var isStartingPaymentFlow by remember { mutableStateOf(false) }
     var paymentFlowMessage by remember { mutableStateOf<String?>(null) }
+    var surchargeReview by remember { mutableStateOf<TenantPaymentReview?>(null) }
     var managementPrompt by remember { mutableStateOf<SavedPaymentManagementPrompt?>(null) }
     val preferredSelectedMethodId =
         paymentMethodIdForKind(
@@ -77,10 +80,16 @@ fun PayRentView(
         kind: PaymentMethodItem.Kind,
         managementMode: Boolean = false
     ) {
+        if (isStartingPaymentFlow) return
         paymentFlowMessage = null
         isStartingPaymentFlow = true
 
         try {
+            tenantDataStore.loadPayRentOptions()
+            disabledReason(tenantDataStore, kind, activeMode)?.let { reason ->
+                paymentFlowMessage = reason
+                return
+            }
             if (isParkingMode) {
                 if (kind != PaymentMethodItem.Kind.ManualMonthly) {
                     isStartingPaymentFlow = false
@@ -97,6 +106,13 @@ fun PayRentView(
 
                 isStartingPaymentFlow = false
                 checkoutRequest = HostedCheckoutRequest(url = url, title = "Pay Parking")
+                return
+            }
+
+            if (tenantDataStore.tenantCoversProcessingFees(kind) || kind == PaymentMethodItem.Kind.ManualMonthly) {
+                val review = tenantDataStore.preparePaymentReview(kind, rentEntry = tenantDataStore.nextRentEntry ?: tenantDataStore.currentRentEntry)
+                if (review.requiresAcceptance) surchargeReview = review
+                else checkoutRequest = HostedCheckoutRequest(tenantDataStore.startReviewedPayment(review), L("tab.payments"))
                 return
             }
 
@@ -131,9 +147,43 @@ fun PayRentView(
                 }
             }
         } catch (error: Throwable) {
-            isStartingPaymentFlow = false
+            if (error is kotlinx.coroutines.CancellationException) throw error
             paymentFlowMessage = error.message
+        } finally {
+            isStartingPaymentFlow = false
         }
+    }
+
+    suspend fun loadPaymentOptions() {
+        isLoadingOptions = true
+        optionsLoadError = null
+        try {
+            tenantDataStore.preparePayRentOptions()
+        } catch (error: Throwable) {
+            if (error is kotlinx.coroutines.CancellationException) throw error
+            optionsLoadError = "Unable to load payment options. Please check your connection and try again."
+        } finally {
+            isLoadingOptions = false
+        }
+    }
+
+    LaunchedEffect(tenantDataStore) { loadPaymentOptions() }
+
+    surchargeReview?.let { review ->
+        AlertDialog(
+            onDismissRequest = { surchargeReview = null },
+            title = { Text(L("payments.fees.title")) }, text = { Text(review.warning) },
+            confirmButton = { TextButton(onClick = {
+                surchargeReview = null
+                scope.launch {
+                    isStartingPaymentFlow = true
+                    try { checkoutRequest = HostedCheckoutRequest(tenantDataStore.startReviewedPayment(review), L("tab.payments")) }
+                    catch (error: Throwable) { paymentFlowMessage = error.message }
+                    finally { isStartingPaymentFlow = false }
+                }
+            }) { Text(L("payments.fees.accept")) } },
+            dismissButton = { TextButton(onClick = { surchargeReview = null }) { Text(L("payments.fees.cancel")) } }
+        )
     }
 
     transferDetails?.let { details ->
@@ -175,7 +225,7 @@ fun PayRentView(
     }
 
     RefreshableScreen(
-        onRefresh = { tenantDataStore.refresh() },
+        onRefresh = { tenantDataStore.refresh(); loadPaymentOptions() },
         modifier = Modifier
             .fillMaxSize()
             .background(DoorTreeTheme.backgroundPrimary)
@@ -209,121 +259,134 @@ fun PayRentView(
 
             PayRentHeroCard(tenantDataStore = tenantDataStore, mode = activeMode)
 
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = L("payments.method_section"),
-                    color = DoorTreeTheme.textSecondary,
-                    fontWeight = FontWeight.SemiBold
-                )
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .liquidGlassSurface(
-                            cornerRadius = 16.dp,
-                            tint = DoorTreeTheme.gradientStart.copy(alpha = 0.12f)
-                        )
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
+            if (isLoadingOptions && !tenantDataStore.hasVerifiedPayRentOptions) {
+                androidx.compose.material3.CircularProgressIndicator()
+            } else if (optionsLoadError != null && !tenantDataStore.hasVerifiedPayRentOptions) {
+                Text(optionsLoadError.orEmpty(), color = DoorTreeTheme.textSecondary)
+                TextButton(onClick = { scope.launch { loadPaymentOptions() } }) { Text("Retry") }
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = paymentPreferenceSummaryTitle(
-                            tenantDataStore = tenantDataStore,
-                            selectedMethodId = selectedMethodId,
-                            mode = activeMode
-                        ),
-                        color = DoorTreeTheme.textPrimary,
+                        text = L("payments.method_section"),
+                        color = DoorTreeTheme.textSecondary,
                         fontWeight = FontWeight.SemiBold
                     )
-                    Text(
-                        text = paymentPreferenceSummarySubtitle(
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .liquidGlassSurface(
+                                cornerRadius = 16.dp,
+                                tint = DoorTreeTheme.gradientStart.copy(alpha = 0.12f)
+                            )
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = paymentPreferenceSummaryTitle(
+                                tenantDataStore = tenantDataStore,
+                                selectedMethodId = selectedMethodId,
+                                mode = activeMode
+                            ),
+                            color = DoorTreeTheme.textPrimary,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = paymentPreferenceSummarySubtitle(
+                                tenantDataStore = tenantDataStore,
+                                selectedMethodId = selectedMethodId,
+                                mode = activeMode
+                            ),
+                            color = DoorTreeTheme.textSecondary
+                        )
+                    }
+
+                    paymentMethods.forEach { method ->
+                        val disabledReason = disabledReason(tenantDataStore, method.kind, activeMode)
+
+                        PaymentMethodRow(
+                            method = method,
+                            isSelected = selectedMethodId == method.id,
+                            isDisabled = disabledReason != null,
+                            disabledMessage = disabledReason,
+                            onClick = {
+                                if (disabledReason != null) {
+                                    return@PaymentMethodRow
+                                }
+
+                                hasUserSelectedMethod = true
+                                selectedMethodId = method.id
+                                paymentFlowMessage = null
+
+                                scope.launch {
+                                    runCatching {
+                                        if (!isParkingMode && method.kind != PaymentMethodItem.Kind.OneTimeBankTransfer) {
+                                            tenantDataStore.persistSharedRentPaymentSelection(method.kind)
+                                        }
+                                    }.onFailure { error ->
+                                        paymentFlowMessage = error.message
+                                    }
+
+                                    runCatching {
+                                        if (!isParkingMode && shouldDeactivateAutopayOnSelection(tenantDataStore, method.kind)) {
+                                            tenantDataStore.deactivateAutopayForOneTimePaymentIfNeeded()
+                                        }
+
+                                        if (shouldApplySelectedPaymentMethodImmediately(tenantDataStore, method.kind, isStartingPaymentFlow, activeMode)) {
+                                            continuePaymentFlow(method.kind)
+                                        }
+                                    }.onFailure { error ->
+                                        paymentFlowMessage = error.message
+                                    }
+                                }
+                            }
+                        )
+                    }
+                }
+
+                if (showsPrimaryActionButton(tenantDataStore, selectedMethodId, paymentMethods, activeMode)) {
+                    GradientButton(
+                        title = primaryActionTitle(
                             tenantDataStore = tenantDataStore,
                             selectedMethodId = selectedMethodId,
-                            mode = activeMode
+                            paymentMethods = paymentMethods,
+                            mode = activeMode,
+                            isStartingPaymentFlow = isStartingPaymentFlow
                         ),
+                        enabled = canStartPaymentFlow(tenantDataStore, selectedMethodId, paymentMethods, activeMode) && !isStartingPaymentFlow,
+                        onClick = {
+                            val selectedMethod = paymentMethods.firstOrNull { it.id == selectedMethodId } ?: return@GradientButton
+                            val prompt = if (tenantDataStore.tenantCoversProcessingFees(selectedMethod.kind)) null else managementPromptFor(tenantDataStore, selectedMethod.kind, activeMode)
+                            if (prompt != null) {
+                                paymentFlowMessage = null
+                                managementPrompt = prompt
+                            } else {
+                                scope.launch {
+                                    continuePaymentFlow(selectedMethod.kind)
+                                }
+                            }
+                        }
+                    )
+                }
+
+                paymentStatusMessage(
+                    tenantDataStore = tenantDataStore,
+                    selectedMethodId = selectedMethodId,
+                    paymentMethods = paymentMethods,
+                    mode = activeMode,
+                    paymentFlowMessage = paymentFlowMessage
+                )?.let { message ->
+                    Text(
+                        text = message,
                         color = DoorTreeTheme.textSecondary
                     )
                 }
 
-                paymentMethods.forEach { method ->
-                    val disabledReason = disabledReason(tenantDataStore, method.kind, activeMode)
-
-                    PaymentMethodRow(
-                        method = method,
-                        isSelected = selectedMethodId == method.id,
-                        isDisabled = disabledReason != null,
-                        disabledMessage = disabledReason,
-                        onClick = {
-                            if (disabledReason != null) {
-                                return@PaymentMethodRow
-                            }
-
-                            hasUserSelectedMethod = true
-                            selectedMethodId = method.id
-                            paymentFlowMessage = null
-
-                            scope.launch {
-                                runCatching {
-                                    if (!isParkingMode && method.kind != PaymentMethodItem.Kind.OneTimeBankTransfer) {
-                                        tenantDataStore.persistSharedRentPaymentSelection(method.kind)
-                                    }
-                                }.onFailure { error ->
-                                    paymentFlowMessage = error.message
-                                }
-
-                                runCatching {
-                                    if (!isParkingMode && shouldDeactivateAutopayOnSelection(tenantDataStore, method.kind)) {
-                                        tenantDataStore.deactivateAutopayForOneTimePaymentIfNeeded()
-                                    }
-
-                                    if (shouldApplySelectedPaymentMethodImmediately(tenantDataStore, method.kind, isStartingPaymentFlow, activeMode)) {
-                                        continuePaymentFlow(method.kind)
-                                    }
-                                }.onFailure { error ->
-                                    paymentFlowMessage = error.message
-                                }
-                            }
-                        }
-                    )
-                }
             }
 
-            if (showsPrimaryActionButton(tenantDataStore, selectedMethodId, paymentMethods, activeMode)) {
-                GradientButton(
-                    title = primaryActionTitle(
-                        tenantDataStore = tenantDataStore,
-                        selectedMethodId = selectedMethodId,
-                        paymentMethods = paymentMethods,
-                        mode = activeMode,
-                        isStartingPaymentFlow = isStartingPaymentFlow
-                    ),
-                    enabled = canStartPaymentFlow(tenantDataStore, selectedMethodId, paymentMethods, activeMode) && !isStartingPaymentFlow,
-                    onClick = {
-                        val selectedMethod = paymentMethods.firstOrNull { it.id == selectedMethodId } ?: return@GradientButton
-                        val prompt = managementPromptFor(tenantDataStore, selectedMethod.kind, activeMode)
-                        if (prompt != null) {
-                            paymentFlowMessage = null
-                            managementPrompt = prompt
-                        } else {
-                            scope.launch {
-                                continuePaymentFlow(selectedMethod.kind)
-                            }
-                        }
-                    }
-                )
-            }
-
-            paymentStatusMessage(
-                tenantDataStore = tenantDataStore,
-                selectedMethodId = selectedMethodId,
-                paymentMethods = paymentMethods,
-                mode = activeMode,
-                paymentFlowMessage = paymentFlowMessage
-            )?.let { message ->
-                Text(
-                    text = message,
-                    color = DoorTreeTheme.textSecondary
-                )
+            if (optionsLoadError != null && tenantDataStore.hasVerifiedPayRentOptions) {
+                Text(optionsLoadError.orEmpty(), color = DoorTreeTheme.textSecondary)
+                TextButton(onClick = { scope.launch { loadPaymentOptions() } }) { Text("Retry") }
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -622,8 +685,7 @@ private fun preferredSelectedPaymentKind(tenantDataStore: TenantDataStore): Paym
             !isPaymentMethodDisabled(tenantDataStore, PaymentMethodItem.Kind.ManualMonthly) ->
             PaymentMethodItem.Kind.ManualMonthly
         tenantDataStore.syncedPreferredPaymentSelectionKind == PaymentMethodItem.Kind.OneTimeBankTransfer &&
-            !isPaymentMethodDisabled(tenantDataStore, PaymentMethodItem.Kind.OneTimeBankTransfer) &&
-            tenantDataStore.interacTransferDetails != null ->
+            !isPaymentMethodDisabled(tenantDataStore, PaymentMethodItem.Kind.OneTimeBankTransfer) ->
             PaymentMethodItem.Kind.OneTimeBankTransfer
         tenantDataStore.syncedPreferredPaymentSelectionKind == PaymentMethodItem.Kind.AutopayCard &&
             !isPaymentMethodDisabled(tenantDataStore, PaymentMethodItem.Kind.AutopayCard) ->
@@ -636,8 +698,7 @@ private fun preferredSelectedPaymentKind(tenantDataStore: TenantDataStore): Paym
             PaymentMethodItem.Kind.AutopayBank
         !isPaymentMethodDisabled(tenantDataStore, PaymentMethodItem.Kind.ManualMonthly) ->
             PaymentMethodItem.Kind.ManualMonthly
-        !isPaymentMethodDisabled(tenantDataStore, PaymentMethodItem.Kind.OneTimeBankTransfer) &&
-            tenantDataStore.interacTransferDetails != null ->
+        !isPaymentMethodDisabled(tenantDataStore, PaymentMethodItem.Kind.OneTimeBankTransfer) ->
             PaymentMethodItem.Kind.OneTimeBankTransfer
         !isPaymentMethodDisabled(tenantDataStore, PaymentMethodItem.Kind.AutopayBank) ->
             PaymentMethodItem.Kind.AutopayBank
@@ -662,6 +723,10 @@ private fun canStartPaymentFlow(
     if (isPaymentMethodDisabled(tenantDataStore, selectedMethod.kind, mode)) {
         return false
     }
+    val rentEntry = tenantDataStore.nextRentEntry ?: tenantDataStore.currentRentEntry
+    if (mode == PaymentViewMode.Rent && tenantDataStore.tenantCoversProcessingFees(selectedMethod.kind)) {
+        return rentEntry?.isPaid == false && !rentEntry.isAutopayProcessing
+    }
     if (mode == PaymentViewMode.Parking) {
         return selectedMethod.kind == PaymentMethodItem.Kind.ManualMonthly &&
             selectedHostedCheckoutUrl(tenantDataStore, selectedMethodId, paymentMethods, mode) != null
@@ -669,13 +734,12 @@ private fun canStartPaymentFlow(
 
     return when (selectedMethod.kind) {
         PaymentMethodItem.Kind.ManualMonthly ->
-            selectedHostedCheckoutUrl(tenantDataStore, selectedMethodId) != null &&
-                tenantDataStore.currentRentEntry?.isAutopayProcessing != true
+            rentEntry?.isPaid == false && !rentEntry.isAutopayProcessing
 
         PaymentMethodItem.Kind.AutopayCard -> tenantDataStore.isCardRentPaymentActive
         PaymentMethodItem.Kind.AutopayBank ->
             tenantDataStore.isBankRentPaymentActive || tenantDataStore.isBankRentPaymentVerificationPending
-        PaymentMethodItem.Kind.OneTimeBankTransfer -> tenantDataStore.interacTransferDetails != null
+        PaymentMethodItem.Kind.OneTimeBankTransfer -> true
     }
 }
 
@@ -689,6 +753,7 @@ private fun showsPrimaryActionButton(
     if (isPaymentMethodDisabled(tenantDataStore, selectedMethod.kind, mode)) {
         return false
     }
+    if (mode == PaymentViewMode.Rent && tenantDataStore.tenantCoversProcessingFees(selectedMethod.kind)) return true
     if (mode == PaymentViewMode.Parking) {
         return selectedMethod.kind == PaymentMethodItem.Kind.ManualMonthly
     }
@@ -708,6 +773,8 @@ private fun shouldApplySelectedPaymentMethodImmediately(
     isStartingPaymentFlow: Boolean,
     mode: PaymentViewMode = PaymentViewMode.Rent
 ): Boolean {
+    if (tenantDataStore.tenantCoversProcessingFees(kind)) return false
+
     if (mode == PaymentViewMode.Parking) {
         return false
     }
@@ -768,6 +835,7 @@ private fun primaryActionTitle(
         }
     }
 
+    if (selectedMethod != null && tenantDataStore.tenantCoversProcessingFees(selectedMethod.kind)) return L("payments.pay_now")
     val currentRentPayment = tenantDataStore.currentRentPayment
     val hasSavedCardProfile = tenantDataStore.hasSavedCardRentPaymentProfile
     val hasSavedBankProfile = tenantDataStore.hasSavedBankRentPaymentProfile
@@ -844,11 +912,8 @@ private fun paymentStatusMessage(
     val isPendingBankSetup = currentRentPayment.pendingSetupMethodType == "acss_debit" && !hasSavedBankProfile
     return when (selectedMethod.kind) {
         PaymentMethodItem.Kind.ManualMonthly -> when {
-            tenantDataStore.currentRentEntry?.isAutopayProcessing == true ->
+            (tenantDataStore.nextRentEntry ?: tenantDataStore.currentRentEntry)?.isAutopayProcessing == true ->
                 L("payments.error.autopay_processing")
-
-            selectedHostedCheckoutUrl(tenantDataStore, selectedMethodId).isNullOrBlank() ->
-                L("payments.error.link_preparing")
 
             else -> null
         }
@@ -903,9 +968,7 @@ private fun paymentStatusMessage(
         }
 
         PaymentMethodItem.Kind.OneTimeBankTransfer ->
-            tenantDataStore.interacTransferDetails?.let {
-                LF("payments.message.bank_transfer.recipient", it.recipientEmail)
-            }
+            selectedMethod.subtitle
     }
 }
 
@@ -979,6 +1042,7 @@ private fun paymentPreferenceSummaryTitle(
     }
 
     val selectedMethod = tenantDataStore.paymentMethods.firstOrNull { it.id == selectedMethodId }
+    if (selectedMethod != null && tenantDataStore.tenantCoversProcessingFees(selectedMethod.kind)) return L("payments.fees.per_payment_title")
     if (selectedMethod != null && !isPaymentMethodDisabled(tenantDataStore, selectedMethod.kind)) {
         return selectedMethod.title
     }
@@ -1002,6 +1066,7 @@ private fun paymentPreferenceSummarySubtitle(
     }
 
     val selectedMethod = tenantDataStore.paymentMethods.firstOrNull { it.id == selectedMethodId }
+    if (selectedMethod != null && tenantDataStore.tenantCoversProcessingFees(selectedMethod.kind)) return L("payments.fees.per_payment_description")
     if (selectedMethod != null) {
         disabledReason(tenantDataStore, selectedMethod.kind)?.let { return it }
         return selectedMethod.subtitle
@@ -1057,7 +1122,10 @@ private fun disabledReason(
         PaymentMethodItem.Kind.AutopayBank ->
             if (tenantDataStore.isBankDebitsRentCollectionEnabled) null else L("payments.disabled.bank_debit")
 
-        PaymentMethodItem.Kind.OneTimeBankTransfer -> null
+        PaymentMethodItem.Kind.OneTimeBankTransfer ->
+            if (tenantDataStore.isBankTransferRentCollectionEnabled &&
+                tenantDataStore.paymentMethods.any { it.kind == PaymentMethodItem.Kind.OneTimeBankTransfer }) null
+            else "E-transfer is no longer available. Please select another payment method."
 
         null -> null
     }

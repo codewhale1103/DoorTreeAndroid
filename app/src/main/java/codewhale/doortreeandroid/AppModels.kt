@@ -476,7 +476,9 @@ data class PendingInvoiceItem(
     val balance: String,
     val lineItems: List<InvoiceLineItem>,
     val stripe: PendingInvoiceStripeDetails? = null,
-    val sortDate: LocalDate? = null
+    val sortDate: LocalDate? = null,
+    val paymentIssueDate: String = "",
+    val paymentCompanyId: String = ""
 ) {
     val hostedCheckoutUrl: String?
         get() = stripe

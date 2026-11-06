@@ -23,6 +23,8 @@ import com.google.firebase.database.ValueEventListener
 import com.google.firebase.storage.StorageException
 import com.google.firebase.storage.FirebaseStorage
 import com.google.firebase.storage.StorageMetadata
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -34,6 +36,7 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
@@ -515,6 +518,8 @@ data class TenantRecord(
     }
 }
 
+data class TenantPaymentReview(val id: String, val requiresAcceptance: Boolean, val warning: String)
+
 class TenantDataStore(
     private val authSession: AuthSessionStore,
     private val context: Context
@@ -715,8 +720,8 @@ class TenantDataStore(
         }
 
     private fun bankTransferPaymentMethods(): List<PaymentMethodItem> {
-        val transferDetails = interacTransferDetails ?: return emptyList()
-        if (!isBankTransferRentCollectionEnabled || transferDetails.recipientEmail.isBlank()) {
+        val email = (payRentCollectionSettings ?: landlordRentCollectionSettings)?.bankTransferEmail.orEmpty().trim()
+        if (!isBankTransferRentCollectionEnabled || email.isBlank()) {
             return emptyList()
         }
 
@@ -724,7 +729,7 @@ class TenantDataStore(
             PaymentMethodItem(
                 id = "one-time-bank-transfer",
                 title = L("payments.method.bank_transfer.title"),
-                subtitle = LF("payments.method.bank_transfer.subtitle.recipient", transferDetails.recipientEmail),
+                subtitle = LF("payments.method.bank_transfer.subtitle.recipient", email),
                 icon = "arrow.left.arrow.right.circle.fill",
                 kind = PaymentMethodItem.Kind.OneTimeBankTransfer
             )
@@ -773,14 +778,91 @@ class TenantDataStore(
         get() = isBankDebitsRentCollectionEnabled &&
             (tenantRecord?.let(::isBankAutopayVerificationPendingForRecord) ?: currentRentPayment.isBankAutopayVerificationPending)
 
+    // Keep the PayRentView options stable across unrelated profile refreshes.
+    private var payRentCollectionSettings by mutableStateOf<LandlordRentCollectionSettings?>(null)
+
+    private var processingFeePayers by mutableStateOf<Map<String, String>>(emptyMap())
+
+    fun tenantCoversProcessingFees(kind: PaymentMethodItem.Kind): Boolean =
+        kind != PaymentMethodItem.Kind.OneTimeBankTransfer &&
+            processingFeePayers[if (kind == PaymentMethodItem.Kind.AutopayBank) "bankDebits" else "creditCard"] == "tenant"
+
+    private suspend fun callPaymentFunction(name: String, data: JsonObject = buildJsonObject {}): JsonObject {
+        val token = authSession.ensureValidIdToken() ?: error(L("payments.error.sign_in_again"))
+        return restClient.callPaymentFunction(name, data, token)
+    }
+
+    suspend fun preparePaymentReview(kind: PaymentMethodItem.Kind, invoice: PendingInvoiceItem? = null, rentEntry: RentLedgerEntry? = null): TenantPaymentReview {
+        val result = callPaymentFunction("quoteTenantPayment", buildJsonObject {
+            put("locale", JsonPrimitive(java.util.Locale.getDefault().toLanguageTag()))
+            put("kind", JsonPrimitive(if (invoice == null) "rent" else "invoice"))
+            put("method", JsonPrimitive(if (kind == PaymentMethodItem.Kind.AutopayBank) "acss_debit" else "card"))
+            if (rentEntry != null) put("dueDate", JsonPrimitive(rentEntry.dueDate))
+            if (invoice != null) {
+                put("invoiceNumber", JsonPrimitive(invoice.invoiceNumber))
+                put("issueDate", JsonPrimitive(invoice.paymentIssueDate))
+                if (invoice.paymentCompanyId.isNotBlank()) put("companyId", JsonPrimitive(invoice.paymentCompanyId))
+                put("landlordUserId", JsonPrimitive(tenantRecord?.landlordUID.orEmpty()))
+            }
+        })
+        val formatter = java.text.NumberFormat.getCurrencyInstance()
+        formatter.currency = java.util.Currency.getInstance(result["currency"].stringValue().uppercase())
+        fun money(key: String) = formatter.format(result[key].doubleValue() ?: 0.0)
+        val warning = "Your landlord is passing the processing fee on to you.\n\nAmount due: ${money("baseAmount")}\nProcessing fee: ${money("surchargeAmount")}\nFinal total: ${money("totalAmount")}\n\nYour acceptance applies only to this payment and will be recorded."
+        return TenantPaymentReview(result["id"].stringValue(), result["requiresAcceptance"]?.jsonPrimitive?.booleanOrNull == true, result["warning"].stringValue().ifBlank { warning })
+    }
+
+    suspend fun startReviewedPayment(review: TenantPaymentReview): String {
+        val result = callPaymentFunction("startReviewedTenantPayment", buildJsonObject {
+            put("quoteId", JsonPrimitive(review.id)); put("accepted", JsonPrimitive(review.requiresAcceptance))
+        })
+        return result["url"].stringValue().ifBlank { error("Stripe did not return a payment link.") }
+    }
+
+    private var payRentOptionsScope: List<String> = emptyList()
+    private var optionsPreparation: Deferred<Unit>? = null
+    private val currentPayRentOptionsScope: List<String>
+        get() = listOf(activeUid.orEmpty(), tenantRecord?.landlordUID.orEmpty(),
+            tenantRecord?.propertyId.orEmpty(), tenantRecord?.propertyName.orEmpty())
+
+    val hasVerifiedPayRentOptions: Boolean
+        get() = payRentCollectionSettings != null && payRentOptionsScope == currentPayRentOptionsScope
+
+    // Share prefetch with the view, while Pay always performs its own fresh check.
+    suspend fun preparePayRentOptions() {
+        val pending = optionsPreparation ?: scope.async { loadPayRentOptions() }.also { optionsPreparation = it }
+        try { pending.await() }
+        finally { if (optionsPreparation === pending) optionsPreparation = null }
+    }
+
+    suspend fun loadPayRentOptions() {
+        if (tenantRecord == null) refresh()
+        val uid = activeUid ?: throw IllegalStateException(L("payments.error.sign_in_again"))
+        val landlordUid = tenantRecord?.landlordUID?.takeIf { it.isNotBlank() }
+            ?: throw IllegalStateException("Unable to load payment options. Please try again.")
+        val optionsScope = currentPayRentOptionsScope
+        val policy = callPaymentFunction("getTenantSurchargePolicy")
+        check(activeUid == uid && tenantRecord?.landlordUID == landlordUid && currentPayRentOptionsScope == optionsScope) {
+            "Your account changed. Please reopen payments."
+        }
+        check(listOf("creditCardActive", "bankDebitsActive", "bankTransferActive").all {
+            policy[it]?.jsonPrimitive?.booleanOrNull != null
+        }) { "Unable to load payment options. Please try again." }
+        val settings = parseLandlordRentCollectionSettings(policy)
+        processingFeePayers = policy["feePayers"]?.jsonObject?.mapValues { it.value.jsonPrimitive.content } ?: emptyMap()
+        landlordRentCollectionSettings = settings
+        payRentOptionsScope = optionsScope
+        payRentCollectionSettings = settings
+    }
+
     val isCreditCardRentCollectionEnabled: Boolean
-        get() = landlordRentCollectionSettings?.creditCardActive ?: true
+        get() = (payRentCollectionSettings ?: landlordRentCollectionSettings)?.creditCardActive ?: true
 
     val isBankDebitsRentCollectionEnabled: Boolean
-        get() = landlordRentCollectionSettings?.bankDebitsActive ?: true
+        get() = (payRentCollectionSettings ?: landlordRentCollectionSettings)?.bankDebitsActive ?: true
 
     val isBankTransferRentCollectionEnabled: Boolean
-        get() = landlordRentCollectionSettings?.bankTransferActive ?: true
+        get() = (payRentCollectionSettings ?: landlordRentCollectionSettings)?.bankTransferActive ?: true
 
     val paymentHistory: List<PaymentItem>
         get() = rentEntries
@@ -1770,14 +1852,6 @@ class TenantDataStore(
         val details: InteracTransferDetails?
     )
 
-    private suspend fun loadTenantInteracCheckout() {
-        runCatching { prepareInteracTransfer() }
-            .onFailure { error ->
-                interacTransferDetails = null
-                debugMaintenanceRequestLog("Interac checkout unavailable: ${error.localizedMessage ?: "Unknown error"}")
-            }
-    }
-
     private suspend fun submitTenantInteracPaymentJob(
         uid: String,
         action: String,
@@ -2047,9 +2121,14 @@ class TenantDataStore(
         }
 
         tenantRecord = parsedTenantRecord
+        if (!hasVerifiedPayRentOptions) {
+            scope.launch {
+                try { preparePayRentOptions() }
+                catch (error: Throwable) { if (error is kotlinx.coroutines.CancellationException) throw error }
+            }
+        }
         rentEntries = parseRentEntries(objectValue)
         interacTransferDetails = null
-        scope.launch { loadTenantInteracCheckout() }
         parkingEntries = parseParkingEntries(objectValue)
         invoices = parseInvoices(objectValue)
         pendingInvoices = invoices.filter { it.isPending }
@@ -2182,6 +2261,11 @@ class TenantDataStore(
         interacTransferDetails = null
         landlordInteracSettings = null
         landlordRentCollectionSettings = null
+        optionsPreparation?.cancel()
+        optionsPreparation = null
+        payRentOptionsScope = emptyList()
+        payRentCollectionSettings = null
+        processingFeePayers = emptyMap()
         landlordCompanyName = null
         chatParticipantNameOverride = null
         unreadChatCount = 0
@@ -3574,6 +3658,8 @@ class TenantDataStore(
             recipientEmail = recipientEmail,
             recipientNumber = recipientNumber,
             issueDate = issueDate,
+            paymentIssueDate = snapshot["issueDate"].stringValue(),
+            paymentCompanyId = snapshot["companyId"].stringValue(),
             dueDate = dueDate,
             createdAt = createdAt,
             updatedAt = updatedAt,

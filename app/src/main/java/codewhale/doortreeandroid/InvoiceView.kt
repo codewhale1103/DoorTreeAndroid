@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -37,9 +39,26 @@ fun InvoiceView(
     onClose: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
+    var paymentKind by remember { mutableStateOf(PaymentMethodItem.Kind.ManualMonthly) }
+    var surchargeReview by remember { mutableStateOf<TenantPaymentReview?>(null) }
     var checkoutUrl by remember { mutableStateOf<String?>(null) }
     var isStartingPaymentFlow by remember { mutableStateOf(false) }
     var paymentFlowMessage by remember { mutableStateOf<String?>(null) }
+
+    fun openReviewedPayment(review: TenantPaymentReview) {
+        scope.launch {
+            isStartingPaymentFlow = true
+            try { checkoutUrl = tenantDataStore.startReviewedPayment(review) }
+            catch (error: Throwable) { paymentFlowMessage = error.message }
+            finally { isStartingPaymentFlow = false }
+        }
+    }
+    surchargeReview?.let { review ->
+        AlertDialog(onDismissRequest = { surchargeReview = null },
+            title = { Text(L("payments.fees.title")) }, text = { Text(review.warning) },
+            confirmButton = { TextButton(onClick = { surchargeReview = null; openReviewedPayment(review) }) { Text(L("payments.fees.accept")) } },
+            dismissButton = { TextButton(onClick = { surchargeReview = null }) { Text(L("payments.fees.cancel")) } })
+    }
 
     Box(
         modifier = Modifier
@@ -72,20 +91,30 @@ fun InvoiceView(
                 )
             }
 
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(enabled = !isStartingPaymentFlow, onClick = { paymentKind = PaymentMethodItem.Kind.ManualMonthly }) {
+                    Text((if (paymentKind == PaymentMethodItem.Kind.ManualMonthly) "✓ " else "") + L("payments.fees.card"))
+                }
+                TextButton(enabled = !isStartingPaymentFlow, onClick = { paymentKind = PaymentMethodItem.Kind.AutopayBank }) {
+                    Text((if (paymentKind == PaymentMethodItem.Kind.AutopayBank) "✓ " else "") + L("payments.fees.bank"))
+                }
+            }
+
             GradientButton(
                 title = if (isStartingPaymentFlow) L("payments.action.working") else L("payments.pay_now"),
-                enabled = !isStartingPaymentFlow && invoice.hostedCheckoutUrl != null,
+                enabled = !isStartingPaymentFlow && invoice.isPending,
                 onClick = {
                     paymentFlowMessage = null
                     isStartingPaymentFlow = true
 
-                    try {
-                        checkoutUrl = tenantDataStore.startInvoicePaymentFlow(invoice)
-                    } catch (error: Throwable) {
-                        paymentFlowMessage = error.message
+                    scope.launch {
+                        try {
+                            val review = tenantDataStore.preparePaymentReview(paymentKind, invoice)
+                            if (review.requiresAcceptance) surchargeReview = review
+                            else checkoutUrl = tenantDataStore.startReviewedPayment(review)
+                        } catch (error: Throwable) { paymentFlowMessage = error.message }
+                        finally { isStartingPaymentFlow = false }
                     }
-
-                    isStartingPaymentFlow = false
                 }
             )
 

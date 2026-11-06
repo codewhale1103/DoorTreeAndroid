@@ -35,6 +35,20 @@ class FirebaseRestClient {
     private val client = OkHttpClient()
     private val jsonType = "application/json; charset=utf-8".toMediaType()
 
+    suspend fun callPaymentFunction(name: String, data: JsonObject, token: String): JsonObject = withContext(Dispatchers.IO) {
+        require(name in setOf("getTenantSurchargePolicy", "quoteTenantPayment", "startReviewedTenantPayment"))
+        val request = Request.Builder().url("https://us-central1-doortree-44647.cloudfunctions.net/$name")
+            .header("Authorization", "Bearer $token")
+            .post(buildJsonObject { put("data", data) }.toString().toRequestBody(jsonType)).build()
+        client.newCall(request).execute().use { response ->
+            val body = json.parseToJsonElement(response.body?.string().orEmpty()).jsonObject
+            body["error"]?.jsonObject?.let { error ->
+                throw IllegalStateException(error["message"]?.jsonPrimitive?.content ?: "Payment could not be opened.")
+            }
+            body["result"]?.jsonObject ?: throw IllegalStateException("Invalid payment response.")
+        }
+    }
+
     suspend fun signInWithEmail(email: String, password: String): AuthResponse {
         return postJson(
             "https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${FirebaseConfig.apiKey}",
