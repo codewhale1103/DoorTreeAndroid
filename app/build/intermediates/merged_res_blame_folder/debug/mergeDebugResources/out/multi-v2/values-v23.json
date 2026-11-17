@@ -1,10 +1,10 @@
 {
     "logs": [
         {
-            "outputFile": "codewhale.doortreeandroid.app-mergeDebugResources-75:/values-v23/values-v23.xml",
+            "outputFile": "codewhale.doortreeandroid.app-mergeDebugResources-76:/values-v23/values-v23.xml",
             "map": [
                 {
-                    "source": "/Users/claudiopietrantonio/.gradle/caches/9.3.1/transforms/4907f700b6264c236c3bef5cca2ba6a3/transformed/cardview-1.0.0/res/values-v23/values-v23.xml",
+                    "source": "/Users/claudiopietrantonio/.gradle/caches/9.6.0/transforms/8ea2116faf76705fd77f4555fff819fe/transformed/cardview-1.0.0/res/values-v23/values-v23.xml",
                     "from": {
                         "startLines": "2",
                         "startColumns": "4",
@@ -23,7 +23,7 @@
                     }
                 },
                 {
-                    "source": "/Users/claudiopietrantonio/.gradle/caches/9.3.1/transforms/7f1f83c9984db0e8f6ade4d2b2cc6d85/transformed/material-1.12.0/res/values-v23/values-v23.xml",
+                    "source": "/Users/claudiopietrantonio/.gradle/caches/9.6.0/transforms/3999c9b1e103c3c217eff23122728fcf/transformed/material-1.12.0/res/values-v23/values-v23.xml",
                     "from": {
                         "startLines": "2,5,9,13,16,19,22,25,28,32",
                         "startColumns": "4,4,4,4,4,4,4,4,4,4",
@@ -42,7 +42,7 @@
                     }
                 },
                 {
-                    "source": "/Users/claudiopietrantonio/.gradle/caches/9.3.1/transforms/ab75ba08e7c7ad37798f4e9204c3f52c/transformed/appcompat-1.7.0/res/values-v23/values-v23.xml",
+                    "source": "/Users/claudiopietrantonio/.gradle/caches/9.6.0/transforms/0d93df4f19e00ef1f057e1faf40adef1/transformed/appcompat-1.7.0/res/values-v23/values-v23.xml",
                     "from": {
                         "startLines": "2,3,4,5,6,20,34,35,36,39,43,44,45,46",
                         "startColumns": "4,4,4,4,4,4,4,4,4,4,4,4,4,4",

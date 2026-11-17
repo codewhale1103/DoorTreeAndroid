@@ -7,6 +7,7 @@ drawable doortree_logo_black
 drawable google_g
 drawable ic_launcher_background
 drawable ic_launcher_foreground
+drawable ic_stat_doortree
 mipmap ic_launcher
 mipmap ic_launcher_foreground
 mipmap ic_launcher_round

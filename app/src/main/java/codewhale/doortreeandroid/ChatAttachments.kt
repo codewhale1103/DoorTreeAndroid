@@ -26,6 +26,8 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import codewhale.doortreeandroid.ui.theme.DoorTreeTheme
 import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.storage.FirebaseStorage
 import com.google.firebase.storage.StorageMetadata
 import kotlinx.coroutines.Dispatchers
@@ -110,15 +112,22 @@ object ChatAttachmentService {
             throw error
         }
     }
+    private var attachmentCache: ChatAttachmentDiskCache? = null
+    private fun cache(context: Context): ChatAttachmentDiskCache = synchronized(this) {
+        attachmentCache ?: ChatAttachmentDiskCache(File(context.applicationContext.cacheDir, "chat_attachments"))
+            .also { attachmentCache = it }
+    }
+
     suspend fun download(context: Context, attachment: ChatAttachment): File {
-        val bytes = storage.getReference(attachment.storagePath).getBytes(MAX_CHAT_ATTACHMENT_BYTES.toLong()).await()
-        return withContext(Dispatchers.IO) {
-            val root = File(context.cacheDir, "chat_attachments").apply { mkdirs() }
-            root.listFiles()?.filter { System.currentTimeMillis() - it.lastModified() > 24 * 60 * 60 * 1000 }?.forEach { it.deleteRecursively() }
-            val directory = File(root, UUID.randomUUID().toString()).apply { mkdirs() }
-            val name = attachment.name.substringAfterLast('/').substringAfterLast('\\').replace(Regex("[^\\p{L}\\p{N} ._()-]"), "_").take(180)
-            File(directory, name.takeUnless { it.isBlank() || it == "." || it == ".." } ?: "attachment").apply { writeBytes(bytes) }
+        val uid = FirebaseAuth.getInstance().currentUser?.uid ?: error(L("chat.attachments.download_error"))
+        val parts = attachment.storagePath.split('/')
+        check(parts.size == 5 && parts[0] == "chatAttachments" && (parts[1] == uid || parts[2] == uid)
+            && attachment.size in 1..MAX_CHAT_ATTACHMENT_BYTES.toLong()) { L("chat.attachments.download_error") }
+        val file = cache(context).get(uid, attachment.storagePath, attachment.name, attachment.size) {
+            storage.getReference(attachment.storagePath).getBytes(MAX_CHAT_ATTACHMENT_BYTES.toLong()).await()
         }
+        check(FirebaseAuth.getInstance().currentUser?.uid == uid) { L("chat.attachments.download_error") }
+        return file
     }
     fun preview(text: String, attachments: List<ChatAttachment>): String = text.ifBlank { attachments.joinToString(", ") { it.name } }
 }
@@ -232,23 +241,34 @@ fun ChatAttachmentsView(attachments: List<ChatAttachment>) {
                 if (attachment.isImage) {
                     loading = true
                     try { downloaded = ChatAttachmentService.download(context, attachment) }
-                    catch (_: Exception) { failed = true }
+                    catch (exception: Exception) {
+                        if (exception is kotlinx.coroutines.CancellationException) throw exception
+                        failed = true
+                    }
                     finally { loading = false }
                 }
             }
             Column(Modifier.widthIn(max = 260.dp).padding(vertical = 4.dp)) {
-                if (attachment.isImage && downloaded != null) AsyncImage(model = downloaded, contentDescription = attachment.name, modifier = Modifier.fillMaxWidth().heightIn(max = 220.dp))
+                if (attachment.isImage && downloaded != null) {
+                    val model = remember(context, downloaded) {
+                        ImageRequest.Builder(context).data(downloaded).memoryCacheKey(downloaded?.absolutePath).build()
+                    }
+                    AsyncImage(model = model, contentDescription = attachment.name, modifier = Modifier.fillMaxWidth().heightIn(max = 220.dp))
+                }
                 TextButton(enabled = !loading, onClick = {
                     scope.launch {
                         loading = true
                         failed = false
                         try {
-                            val file = downloaded ?: ChatAttachmentService.download(context, attachment).also { downloaded = it }
+                            val file = downloaded?.takeIf { it.isFile } ?: ChatAttachmentService.download(context, attachment).also { downloaded = it }
                             val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
                             val intent = Intent(Intent.ACTION_VIEW).setDataAndType(uri, attachment.contentType)
                                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION).apply { clipData = ClipData.newRawUri(attachment.name, uri) }
                             context.startActivity(Intent.createChooser(intent, L("chat.attachments.open")))
-                        } catch (_: Exception) { failed = true }
+                        } catch (exception: Exception) {
+                            if (exception is kotlinx.coroutines.CancellationException) throw exception
+                            failed = true
+                        }
                         finally { loading = false }
                     }
                 }) {

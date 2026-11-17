@@ -16,6 +16,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.ui.platform.LocalUriHandler
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -27,6 +32,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import codewhale.doortreeandroid.ui.theme.DoorTreeTheme
+
+internal fun pendingLeaseSigningRequests(items: List<LeaseSigningRequestItem>): List<LeaseSigningRequestItem> =
+    items.filter { it.status == "pending" }
+
+internal fun completedLeaseSigningRequests(items: List<LeaseSigningRequestItem>): List<LeaseSigningRequestItem> =
+    items.filter { it.status == "complete" }.distinctBy { it.sessionId }
 
 @Composable
 fun LeaseView(
@@ -56,22 +67,27 @@ fun LeaseView(
                 )
             }
 
+            if (tenantDataStore.pendingLeaseSigningRequests.isNotEmpty()) {
+                LeaseSigningRequestsSection(tenantDataStore = tenantDataStore)
+            }
             LeaseSummarySection(tenantDataStore = tenantDataStore)
             LeaseRenewalBanner(tenantDataStore = tenantDataStore)
             LeaseDocumentsSection(tenantDataStore = tenantDataStore)
 
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(text = L("lease.rent_schedule"), color = DoorTreeTheme.textPrimary)
-                val entries = tenantDataStore.rentScheduleEntries
-                if (entries.isEmpty()) {
-                    SectionPlaceholder(
-                        systemName = "calendar.badge.clock",
-                        title = L("payments.schedule.empty_title"),
-                        message = L("payments.schedule.empty_message")
-                    )
-                } else {
-                    entries.forEach { entry ->
-                        RentScheduleRow(entry = entry, style = RentScheduleRowStyle.LeaseDisplay)
+            if (tenantDataStore.hasActiveLease) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(text = L("lease.rent_schedule"), color = DoorTreeTheme.textPrimary)
+                    val entries = tenantDataStore.rentScheduleEntries
+                    if (entries.isEmpty()) {
+                        SectionPlaceholder(
+                            systemName = "calendar.badge.clock",
+                            title = L("payments.schedule.empty_title"),
+                            message = L("payments.schedule.empty_message")
+                        )
+                    } else {
+                        entries.forEach { entry ->
+                            RentScheduleRow(entry = entry, style = RentScheduleRowStyle.LeaseDisplay)
+                        }
                     }
                 }
             }
@@ -114,17 +130,24 @@ private fun LeaseRenewalBanner(tenantDataStore: TenantDataStore) {
 @Composable
 private fun LeaseDocumentsSection(tenantDataStore: TenantDataStore) {
     var selectedDocument by remember { mutableStateOf<DocumentItem?>(null) }
+    var openingId by remember { mutableStateOf<String?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    val documents = tenantDataStore.leaseViewDocuments
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(text = L("lease.documents"), color = DoorTreeTheme.textPrimary)
-        if (tenantDataStore.documents.isEmpty()) {
+        (error ?: tenantDataStore.leaseDocumentsError ?: tenantDataStore.leaseSigningError)?.let {
+            Text(it, color = DoorTreeTheme.destructive)
+        }
+        if (documents.isEmpty()) {
             SectionPlaceholder(
                 systemName = "doc.text",
-                title = "No lease documents yet",
-                message = "Lease documents will appear here when they are linked to this tenant."
+                title = L("lease.documents_empty_title"),
+                message = L("lease.documents_empty_message")
             )
         } else {
-            val documentsModifier = if (tenantDataStore.documents.size > 4) {
+            val documentsModifier = if (documents.size > 4) {
                 Modifier
                     .height(358.dp)
                     .verticalScroll(rememberScrollState())
@@ -135,12 +158,20 @@ private fun LeaseDocumentsSection(tenantDataStore: TenantDataStore) {
                 modifier = documentsModifier,
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                tenantDataStore.documents.forEach { document ->
+                documents.forEach { document ->
                     LeaseDocumentRow(
-                        document = document,
+                        document = document, loading = openingId == document.id, enabled = openingId == null,
                         onOpen = {
-                            tenantDataStore.markDocumentRead(document)
-                            selectedDocument = document
+                            openingId = document.id
+                            error = null
+                            scope.launch {
+                                try { selectedDocument = tenantDataStore.openLeaseDocument(document) }
+                                catch (exception: Exception) {
+                                    if (exception is kotlinx.coroutines.CancellationException) throw exception
+                                    error = L("lease.document_open_error")
+                                }
+                                finally { openingId = null }
+                            }
                         }
                     )
                 }
@@ -164,6 +195,8 @@ private fun LeaseDocumentsSection(tenantDataStore: TenantDataStore) {
 @Composable
 private fun LeaseDocumentRow(
     document: DocumentItem,
+    loading: Boolean = false,
+    enabled: Boolean = true,
     onOpen: () -> Unit
 ) {
     Box(
@@ -171,7 +204,7 @@ private fun LeaseDocumentRow(
             .fillMaxWidth()
             .height(82.dp)
             .glassCard(cornerRadius = 16.dp)
-            .then(if (document.url != null) Modifier.clickable(onClick = onOpen) else Modifier)
+            .clickable(enabled = enabled && (document.url != null || document.storageReference.isNotBlank()), onClick = onOpen)
             .padding(14.dp),
     ) {
         Row(
@@ -213,7 +246,8 @@ private fun LeaseDocumentRow(
                     Text(text = document.subtitle, color = DoorTreeTheme.textSecondary, maxLines = 1)
                 }
             }
-            Icon(systemIcon("arrow.down.circle.fill"), contentDescription = null, tint = DoorTreeTheme.textSecondary)
+            if (loading) CircularProgressIndicator(modifier = Modifier.height(20.dp))
+            else Icon(systemIcon("arrow.down.circle.fill"), contentDescription = null, tint = DoorTreeTheme.textSecondary)
         }
 
         if (document.shouldShowNotificationBadge) {
@@ -230,5 +264,36 @@ private fun LeaseSummaryRow(label: String, value: String) {
         Text(text = label, color = DoorTreeTheme.textSecondary)
         Spacer(modifier = Modifier.weight(1f))
         Text(text = value, color = DoorTreeTheme.textPrimary)
+    }
+}
+
+
+@Composable
+fun LeaseSigningRequestsSection(tenantDataStore: TenantDataStore) {
+    val scope = rememberCoroutineScope()
+    val uriHandler = LocalUriHandler.current
+    var openingId by remember { mutableStateOf<String?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    if (tenantDataStore.pendingLeaseSigningRequests.isEmpty()) return
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(L("lease.signatures"), color = DoorTreeTheme.textPrimary, fontWeight = FontWeight.Bold)
+        tenantDataStore.pendingLeaseSigningRequests.forEach { item ->
+            Column(modifier = Modifier.fillMaxWidth().glassCard(cornerRadius = 16.dp).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(item.propertyLabel, color = DoorTreeTheme.textPrimary, fontWeight = FontWeight.SemiBold)
+                Text(LF("lease.signature_progress", item.signedCount, item.signerCount), color = DoorTreeTheme.textSecondary)
+                Button(enabled = openingId == null, onClick = {
+                    openingId = item.id
+                    scope.launch {
+                        try { uriHandler.openUri(tenantDataStore.openLeaseSigning(item)); error = null }
+                        catch (exception: Exception) { error = exception.localizedMessage ?: "Unable to open signing request." }
+                        finally { openingId = null }
+                    }
+                }) {
+                    Text(L("lease.review_sign"))
+                    if (openingId == item.id) CircularProgressIndicator(modifier = Modifier.height(18.dp))
+                }
+            }
+        }
+        (error ?: tenantDataStore.leaseSigningError)?.let { Text(it, color = DoorTreeTheme.destructive) }
     }
 }

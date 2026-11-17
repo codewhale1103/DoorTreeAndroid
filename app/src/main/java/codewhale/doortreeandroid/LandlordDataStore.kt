@@ -10,6 +10,7 @@ import com.google.firebase.database.FirebaseDatabase
 import com.google.firebase.database.ValueEventListener
 import kotlinx.coroutines.tasks.await
 import java.time.Instant
+import kotlin.math.roundToInt
 
 data class LandlordProperty(
     val id: String,
@@ -60,8 +61,11 @@ data class LandlordRequest(
     val unit: String,
     val date: String,
     val status: String,
-    val priority: String
-)
+    val priority: String,
+    val type: String = "request",
+    val sourcePath: String = "",
+    val propertyId: String = ""
+) { val isClosed: Boolean get() = LandlordRecordSupport.isClosed(status) }
 
 data class LandlordEvent(
     val id: String,
@@ -110,8 +114,13 @@ class LandlordDataStore {
         private set
     var conversations by mutableStateOf<List<LandlordConversation>>(emptyList())
         private set
-    var requests by mutableStateOf<List<LandlordRequest>>(emptyList())
+    var openMaintenanceCount by mutableStateOf(0)
         private set
+    var openInboxCount by mutableStateOf(0)
+        private set
+    private var rawTenants: Any? = null
+    private var rawMessages: Any? = null
+    private val sectionErrors = mutableMapOf<String, String>()
     var events by mutableStateOf<List<LandlordEvent>>(emptyList())
         private set
     var rentCharges by mutableStateOf<List<LandlordRentCharge>>(emptyList())
@@ -122,7 +131,10 @@ class LandlordDataStore {
         private set
 
     val unreadMessageCount: Int get() = conversations.sumOf { it.unreadCount }
-    val openRequestCount: Int get() = requests.count { !it.status.equals("resolved", true) }
+    val openRequestCount: Int get() = openMaintenanceCount + openInboxCount
+    val totalUnitCount: Int get() = properties.sumOf { it.unitCount }
+    val occupiedUnitCount: Int get() = properties.sumOf { it.occupiedCount }
+    val occupancyPercent: Int get() = if (totalUnitCount > 0) (occupiedUnitCount * 100.0 / totalUnitCount).roundToInt() else 0
     val activeTenantCount: Int get() = tenants.count { it.active }
 
     fun start(uid: String) {
@@ -133,17 +145,19 @@ class LandlordDataStore {
         loadError = null
         observe("firstName") { firstName = it as? String ?: "" }
         observe("properties") {
-            properties = parseProperties(it)
+            properties = parseLandlordProperties(it)
             propertyRecords = records(it).toMap()
+            rebuildPeople()
         }
         observe("tenants") {
-            tenants = parseTenants(it)
-            tenantRecords = records(it).toMap()
+            rawTenants = it
+            rebuildPeople()
         }
-        observe("messages") { conversations = parseConversations(it, uid) }
-        observe("tenantRequests") { requests = parseRequests(it) }
-        observe("calendar") { events = parseEvents(it) }
-        observe("rent/ledger") { rentCharges = parseRentCharges(it) }
+        observe("messages") { rawMessages = it; rebuildPeople() }
+        observe("landlordRequestOpenKeys/inbox") { openInboxCount = (it as? Map<*, *>)?.size ?: 0 }
+        observe("landlordRequestOpenKeys/maintenance") { openMaintenanceCount = (it as? Map<*, *>)?.size ?: 0 }
+        observe("calendar") { events = parseLandlordEvents(it) }
+        observe("rent/ledger") { rentCharges = parseLandlordRentCharges(it) }
     }
 
     fun stop() {
@@ -157,11 +171,25 @@ class LandlordDataStore {
         tenants = emptyList()
         tenantRecords = emptyMap()
         conversations = emptyList()
-        requests = emptyList()
+        openInboxCount = 0
+        openMaintenanceCount = 0
+        rawTenants = null
+        rawMessages = null
+        sectionErrors.clear()
         events = emptyList()
         rentCharges = emptyList()
         isLoading = false
         loadError = null
+    }
+
+    fun conversationId(tenantId: String): String? {
+        val authUid = LandlordRecordSupport.text(tenantRecords[tenantId]?.get("authUserId"))
+        return conversations.firstOrNull { it.id == tenantId || (authUid.isNotBlank() && it.id == authUid) }?.id
+    }
+    private fun rebuildPeople() {
+        tenantRecords = LandlordRecordSupport.tenants(rawTenants, propertyRecords)
+        tenants = parseLandlordTenants(tenantRecords)
+        activeUid?.let { conversations = parseLandlordConversations(rawMessages, it, tenantRecords) }
     }
 
     fun reload() {
@@ -219,15 +247,18 @@ class LandlordDataStore {
             override fun onDataChange(snapshot: DataSnapshot) {
                 if (activeUid != uid) return
                 update(snapshot.value)
+                sectionErrors.remove(path)
+                loadError = sectionErrors.values.sorted().joinToString("\n").ifBlank { null }
                 received.add(path)
-                isLoading = received.size < 7
+                isLoading = received.size < 8
             }
 
             override fun onCancelled(error: DatabaseError) {
                 if (activeUid != uid) return
-                loadError = error.message
+                sectionErrors[path] = "$path: ${error.message}"
+                loadError = sectionErrors.values.sorted().joinToString("\n")
                 received.add(path)
-                isLoading = received.size < 7
+                isLoading = received.size < 8
             }
         }
         reference.addValueEventListener(listener)
@@ -253,14 +284,14 @@ private fun children(value: Any?): List<Pair<String, Any?>> = when (value) {
     else -> emptyList()
 }
 
-private fun Map<String, Any?>.string(key: String): String = (this[key] as? String)?.trim().orEmpty()
+private fun Map<String, Any?>.string(key: String): String = LandlordRecordSupport.text(this[key])
 private fun Map<String, Any?>.number(key: String): Double = when (val value = this[key]) {
     is Number -> value.toDouble()
     is String -> value.toDoubleOrNull() ?: 0.0
     else -> 0.0
 }
 
-private fun parseProperties(value: Any?): List<LandlordProperty> = records(value).map { (id, record) ->
+internal fun parseLandlordProperties(value: Any?): List<LandlordProperty> = records(value).map { (id, record) ->
     val units = records(record["units"])
     LandlordProperty(
         id = id,
@@ -268,12 +299,12 @@ private fun parseProperties(value: Any?): List<LandlordProperty> = records(value
         address = listOf(record.string("streetAddress"), record.string("city")).filter(String::isNotBlank).joinToString(", "),
         unitCount = maxOf(record.number("numberOfUnits").toInt(), units.size),
         occupiedCount = units.count { (_, unit) ->
-            unit.string("status").equals("occupied", true) || records(unit["tenants"]).isNotEmpty()
+            LandlordRecordSupport.isOccupied(unit)
         }
     )
 }.sortedBy { it.name.lowercase() }
 
-private fun parseTenants(value: Any?): List<LandlordTenant> = records(value).map { (id, record) ->
+internal fun parseLandlordTenants(value: Any?): List<LandlordTenant> = records(value).map { (id, record) ->
     LandlordTenant(
         id = id,
         name = listOf(record.string("firstName"), record.string("lastName")).filter(String::isNotBlank).joinToString(" ").ifBlank { "Tenant" },
@@ -283,63 +314,52 @@ private fun parseTenants(value: Any?): List<LandlordTenant> = records(value).map
         phone = record.string("phoneNumber"),
         leaseEnd = record.string("leaseEnd"),
         monthlyRent = record.number("rentAmount"),
-        active = record["leaseEnded"] != true && record.string("property").isNotBlank()
+        active = LandlordRecordSupport.isActive(record)
     )
 }.sortedBy { it.name.lowercase() }
 
-private fun parseConversations(value: Any?, ownerUid: String): List<LandlordConversation> = records(value).map { (id, record) ->
+internal fun parseLandlordConversations(value: Any?, ownerUid: String, directory: Map<String, Map<String, Any?>>): List<LandlordConversation> = records(value).map { (id, record) ->
+    val person = LandlordRecordSupport.participant(id, directory)
+    val name = listOf(person.string("firstName"), person.string("lastName")).filter(String::isNotBlank).joinToString(" ")
     val messages = records(record["messages"]).map { (messageId, message) ->
         LandlordMessage(
             attachments = ChatAttachment.parse(message["attachments"]),
             id = messageId,
             text = message.string("text"),
-            sentAt = message.string("sentAt"),
+            sentAt = LandlordRecordSupport.date(LandlordRecordSupport.first(message, "sentAt", "timestamp")),
             isIncoming = message.string("senderUserId") != ownerUid,
             isRead = message["read"] == true
         )
-    }.sortedBy { it.sentAt }
+    }.sortedBy { LandlordRecordSupport.millis(it.sentAt) }
     LandlordConversation(
         id = id,
-        name = record.string("participantName").ifBlank { "Tenant" },
-        propertyName = record.string("propertyName"),
-        unit = record.string("unitNumber"),
-        preview = record.string("lastMessage"),
-        updatedAt = record.number("updatedAt").toLong(),
+        name = record.string("participantName").ifBlank { name.ifBlank { "Tenant" } },
+        propertyName = record.string("propertyName").ifBlank { person.string("propertyName") },
+        unit = record.string("unitNumber").ifBlank { LandlordRecordSupport.first(person, "unitNumber", "unit") },
+        preview = record.string("lastMessage").ifBlank { messages.lastOrNull()?.let { ChatAttachmentService.preview(it.text, it.attachments) }.orEmpty() },
+        updatedAt = maxOf(LandlordRecordSupport.millis(record["updatedAt"]), LandlordRecordSupport.millis(record["lastMessageTimestamp"]), LandlordRecordSupport.millis(messages.lastOrNull()?.sentAt)),
         unreadCount = messages.count { it.isIncoming && !it.isRead },
         messages = messages
     )
 }.sortedByDescending { it.updatedAt }
 
-private fun parseRequests(value: Any?): List<LandlordRequest> = buildList {
-    records(value).forEach { (_, year) ->
-        records(year).forEach { (_, month) ->
-            records(month).forEach { (_, day) ->
-                records(day).forEach { (id, request) ->
-                    add(LandlordRequest(
-                        id = id,
-                        title = request.string("title").ifBlank { request.string("category").ifBlank { "Tenant request" } },
-                        description = request.string("description"),
-                        tenant = request.string("tenant"),
-                        property = request.string("property"),
-                        unit = request.string("unit"),
-                        date = request.string("createdAt").ifBlank { request.string("date") },
-                        status = request.string("status"),
-                        priority = request.string("priority")
-                    ))
-                }
-            }
-        }
-    }
-}.sortedByDescending { it.date }
+internal fun parseLandlordRequests(value: Any?, maintenance: Boolean = false, completed: Boolean = false): List<LandlordRequest> =
+    LandlordRecordSupport.requestRecords(value).map { (id, request) ->
+        LandlordRequest(id = id, title = if (maintenance) LandlordRecordSupport.first(request, "issue", "title", "category") else LandlordRecordSupport.first(request, "title", "category"),
+            description = request.string("description"), tenant = LandlordRecordSupport.first(request, "tenant", "tenantName"),
+            property = LandlordRecordSupport.first(request, "property", "propertyName"), unit = LandlordRecordSupport.first(request, "unit", "unitNumber"),
+            date = LandlordRecordSupport.date(LandlordRecordSupport.first(request, "createdAt", "date")), status = if (completed) "completed" else request.string("status").ifBlank { "new" },
+            priority = request.string("priority"), type = if (maintenance) "maintenance" else request.string("type"))
+    }.sortedByDescending { it.date }.distinctBy { it.id }
 
-private fun parseEvents(value: Any?): List<LandlordEvent> = buildList {
+internal fun parseLandlordEvents(value: Any?): List<LandlordEvent> = buildList {
     records(value).filter { it.first.toIntOrNull() != null }.forEach { (year, days) ->
         children(days).forEach { (day, events) ->
             records(events).forEach { (id, event) ->
                 add(LandlordEvent(
                     id = "$year-$day-$id",
                     title = event.string("title").ifBlank { "Event" },
-                    startDate = event.string("startDate").ifBlank { event.string("occurrenceDate") },
+                    startDate = LandlordRecordSupport.eventDate(event, "$year-$day"),
                     property = event.string("property"),
                     unit = event.string("unit"),
                     tenant = event.string("tenant"),
@@ -351,7 +371,7 @@ private fun parseEvents(value: Any?): List<LandlordEvent> = buildList {
     }
 }.sortedBy { it.startDate }
 
-private fun parseRentCharges(value: Any?): List<LandlordRentCharge> = buildList {
+internal fun parseLandlordRentCharges(value: Any?): List<LandlordRentCharge> = buildList {
     records(value).forEach { (_, month) ->
         records(month).forEach { (id, charge) ->
             add(LandlordRentCharge(
@@ -360,7 +380,7 @@ private fun parseRentCharges(value: Any?): List<LandlordRentCharge> = buildList 
                 tenantUid = charge.string("tenantUid"),
                 dueDate = charge.string("dueDate"),
                 amount = charge.number("amount"),
-                balance = charge.number("balance"),
+                balance = if (charge["balance"] == null) { if (charge.string("status") == "paid") 0.0 else charge.number("amount") } else charge.number("balance"),
                 status = charge.string("status"),
                 propertyId = charge.string("propertyId"),
                 propertyName = charge.string("propertyName"),
@@ -368,7 +388,7 @@ private fun parseRentCharges(value: Any?): List<LandlordRentCharge> = buildList 
                 paidAt = charge.string("paidAt"),
                 paymentMethod = charge.string("paymentMethod"),
                 paymentHistory = records(charge["paymentHistory"]).map { (paymentId, payment) ->
-                    LandlordRentPayment(paymentId, payment.string("date"), payment.number("amount"), payment.string("method"))
+                    LandlordRentPayment(paymentId, LandlordRecordSupport.date(LandlordRecordSupport.first(payment, "receivedAt", "date", "paidAt")), payment.number("amount"), LandlordRecordSupport.first(payment, "method", "paymentMethod"))
                 }.sortedBy { it.date }
             ))
         }

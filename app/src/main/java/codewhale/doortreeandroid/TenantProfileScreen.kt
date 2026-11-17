@@ -45,12 +45,12 @@ private enum class TenantTab(val label: String) {
 }
 
 @Composable
-fun TenantProfileScreen(tenantId: String, cachedTenant: Map<String, Any?>?, onOpenConversation: () -> Unit, hasConversation: Boolean) {
+fun TenantProfileScreen(tenantId: String, cachedTenant: Map<String, Any?>?, onOpenConversation: () -> Unit, hasConversation: Boolean, initialEvents: Boolean = false) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var profile by remember(tenantId) { mutableStateOf<TenantProfileData?>(null) }
     var error by remember(tenantId) { mutableStateOf<String?>(null) }
-    var selected by remember(tenantId) { mutableStateOf(TenantTab.Details) }
+    var selected by remember(tenantId) { mutableStateOf(if (initialEvents) TenantTab.Events else TenantTab.Details) }
     var reload by remember(tenantId) { mutableIntStateOf(0) }
     var openingDocument by remember { mutableStateOf<String?>(null) }
 
@@ -126,7 +126,7 @@ fun TenantProfileScreen(tenantId: String, cachedTenant: Map<String, Any?>?, onOp
                             ProfileLine("Email on file", yesNo(data.tenantText("email").isNotBlank()))
                             ProfileLine("Phone on file", yesNo(data.tenantText("phoneNumber").isNotBlank()))
                             ProfileLine("Emergency contact", yesNo(data.tenantText("emergencyContact").isNotBlank()))
-                            ProfileLine("Property linked", yesNo(data.tenantText("property").isNotBlank()))
+                            ProfileLine("Property linked", yesNo(LandlordRecordSupport.propertyId(data.tenant).isNotBlank()))
                         } }
                         if (hasConversation) item { TextButton(onClick = onOpenConversation) { Text("Open conversation") } }
                     }

@@ -13,6 +13,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -46,9 +47,9 @@ private val LandlordRentCharge.place: String get() = listOf(propertyName, unitNu
 private fun rentMoney(value: Double): String = NumberFormat.getCurrencyInstance(Locale.CANADA).apply { currency = Currency.getInstance("CAD") }.format(value)
 
 @Composable
-fun LandlordRentDashboardScreen(store: LandlordDataStore) {
-    var tab by remember { mutableStateOf(RentTab.Overview) }
-    var month by remember { mutableStateOf("") }
+fun LandlordRentDashboardScreen(store: LandlordDataStore, focusChargeId: String = "", startOverdue: Boolean = false) {
+    var tab by remember { mutableStateOf(if (startOverdue || focusChargeId.isNotBlank()) RentTab.Overdue else RentTab.Overview) }
+    var month by remember { mutableStateOf(if (startOverdue || focusChargeId.isNotBlank()) "all" else "") }
     var propertyId by remember { mutableStateOf("all") }
     var search by remember { mutableStateOf("") }
     var collectedYtd by remember { mutableStateOf(false) }
@@ -64,13 +65,18 @@ fun LandlordRentDashboardScreen(store: LandlordDataStore) {
         else if (charge.paidAt.startsWith(collectedPeriod)) charge.amountPaid else 0.0
     }
     val filtered = store.rentCharges.filter { charge ->
-        charge.displayStatus != "void" &&
+        (focusChargeId.isBlank() || charge.id == focusChargeId) && charge.displayStatus != "void" &&
             (selectedMonth == "all" || charge.dueDate.startsWith(selectedMonth)) &&
             (propertyId == "all" || charge.propertyId == propertyId) &&
             (search.isBlank() || "${charge.tenantName} ${charge.propertyName} ${charge.unitNumber}".contains(search, true))
     }
     val overdue = filtered.filter { it.displayStatus == "overdue" || it.displayStatus == "partial" }.sortedBy { it.dueDate }
     val upcoming = filtered.filter { it.displayStatus == "upcoming" }.sortedBy { it.dueDate }
+    LaunchedEffect(focusChargeId, store.rentCharges.size) {
+        if (focusChargeId.isNotBlank()) store.rentCharges.firstOrNull { it.id == focusChargeId }?.let { charge ->
+            tab = when (charge.displayStatus) { "paid" -> RentTab.Recent; "upcoming" -> RentTab.Upcoming; else -> RentTab.Overdue }
+        }
+    }
     val paid = filtered.filter { it.displayStatus == "paid" }.sortedByDescending { it.paidAt }
     val progress = if (totalDue <= 0) 0f else (collectedProgress / totalDue).coerceIn(0.0, 1.0).toFloat()
 

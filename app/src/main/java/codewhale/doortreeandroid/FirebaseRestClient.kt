@@ -36,7 +36,7 @@ class FirebaseRestClient {
     private val jsonType = "application/json; charset=utf-8".toMediaType()
 
     suspend fun callPaymentFunction(name: String, data: JsonObject, token: String): JsonObject = withContext(Dispatchers.IO) {
-        require(name in setOf("getTenantSurchargePolicy", "quoteTenantPayment", "startReviewedTenantPayment"))
+        require(name in setOf("registerPushDevice", "landlordNotificationAction", "registerTenantPushDevice", "getTenantSurchargePolicy", "quoteTenantPayment", "startReviewedTenantPayment", "getLeaseSigningAppLink"))
         val request = Request.Builder().url("https://us-central1-doortree-44647.cloudfunctions.net/$name")
             .header("Authorization", "Bearer $token")
             .post(buildJsonObject { put("data", data) }.toString().toRequestBody(jsonType)).build()

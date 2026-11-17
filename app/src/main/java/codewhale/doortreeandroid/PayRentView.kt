@@ -167,7 +167,7 @@ fun PayRentView(
         }
     }
 
-    LaunchedEffect(tenantDataStore) { loadPaymentOptions() }
+    LaunchedEffect(tenantDataStore, tenantDataStore.hasActiveLease, tenantDataStore.hasActiveParking) { loadPaymentOptions() }
 
     surchargeReview?.let { review ->
         AlertDialog(
@@ -257,158 +257,168 @@ fun PayRentView(
                 )
             }
 
-            PayRentHeroCard(tenantDataStore = tenantDataStore, mode = activeMode)
-
-            if (isLoadingOptions && !tenantDataStore.hasVerifiedPayRentOptions) {
-                androidx.compose.material3.CircularProgressIndicator()
-            } else if (optionsLoadError != null && !tenantDataStore.hasVerifiedPayRentOptions) {
-                Text(optionsLoadError.orEmpty(), color = DoorTreeTheme.textSecondary)
-                TextButton(onClick = { scope.launch { loadPaymentOptions() } }) { Text("Retry") }
+            if (if (isParkingMode) !tenantDataStore.hasActiveParking else !tenantDataStore.hasActiveLease) {
+                if (tenantDataStore.isLoading && tenantDataStore.tenantRecord == null) {
+                    androidx.compose.material3.CircularProgressIndicator()
+                } else {
+                    SectionPlaceholder(systemName = "doc.text", title = L(if (isParkingMode) "payments.no_active_parking.title" else "payments.no_active_lease.title"), message = L(if (isParkingMode) "payments.no_active_parking.message" else "payments.no_active_lease.message"))
+                }
             } else {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = L("payments.method_section"),
-                        color = DoorTreeTheme.textSecondary,
-                        fontWeight = FontWeight.SemiBold
-                    )
+                PayRentHeroCard(tenantDataStore = tenantDataStore, mode = activeMode)
 
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .liquidGlassSurface(
-                                cornerRadius = 16.dp,
-                                tint = DoorTreeTheme.gradientStart.copy(alpha = 0.12f)
-                            )
-                            .padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
+                if (isLoadingOptions && !tenantDataStore.hasVerifiedPayRentOptions) {
+                    androidx.compose.material3.CircularProgressIndicator()
+                } else if (optionsLoadError != null && !tenantDataStore.hasVerifiedPayRentOptions) {
+                    Text(optionsLoadError.orEmpty(), color = DoorTreeTheme.textSecondary)
+                    TextButton(onClick = { scope.launch { loadPaymentOptions() } }) { Text("Retry") }
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(
-                            text = paymentPreferenceSummaryTitle(
-                                tenantDataStore = tenantDataStore,
-                                selectedMethodId = selectedMethodId,
-                                mode = activeMode
-                            ),
-                            color = DoorTreeTheme.textPrimary,
+                            text = L("payments.method_section"),
+                            color = DoorTreeTheme.textSecondary,
                             fontWeight = FontWeight.SemiBold
                         )
-                        Text(
-                            text = paymentPreferenceSummarySubtitle(
+
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .liquidGlassSurface(
+                                    cornerRadius = 16.dp,
+                                    tint = DoorTreeTheme.gradientStart.copy(alpha = 0.12f)
+                                )
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = paymentPreferenceSummaryTitle(
+                                    tenantDataStore = tenantDataStore,
+                                    selectedMethodId = selectedMethodId,
+                                    mode = activeMode
+                                ),
+                                color = DoorTreeTheme.textPrimary,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = paymentPreferenceSummarySubtitle(
+                                    tenantDataStore = tenantDataStore,
+                                    selectedMethodId = selectedMethodId,
+                                    mode = activeMode
+                                ),
+                                color = DoorTreeTheme.textSecondary
+                            )
+                        }
+
+                        paymentMethods.forEach { method ->
+                            val disabledReason = disabledReason(tenantDataStore, method.kind, activeMode)
+
+                            PaymentMethodRow(
+                                method = method,
+                                isSelected = selectedMethodId == method.id,
+                                isDisabled = disabledReason != null,
+                                disabledMessage = disabledReason,
+                                onClick = {
+                                    if (disabledReason != null) {
+                                        return@PaymentMethodRow
+                                    }
+
+                                    hasUserSelectedMethod = true
+                                    selectedMethodId = method.id
+                                    paymentFlowMessage = null
+
+                                    scope.launch {
+                                        runCatching {
+                                            if (!isParkingMode && method.kind != PaymentMethodItem.Kind.OneTimeBankTransfer) {
+                                                tenantDataStore.persistSharedRentPaymentSelection(method.kind)
+                                            }
+                                        }.onFailure { error ->
+                                            paymentFlowMessage = error.message
+                                        }
+
+                                        runCatching {
+                                            if (!isParkingMode && shouldDeactivateAutopayOnSelection(tenantDataStore, method.kind)) {
+                                                tenantDataStore.deactivateAutopayForOneTimePaymentIfNeeded()
+                                            }
+
+                                            if (shouldApplySelectedPaymentMethodImmediately(tenantDataStore, method.kind, isStartingPaymentFlow, activeMode)) {
+                                                continuePaymentFlow(method.kind)
+                                            }
+                                        }.onFailure { error ->
+                                            paymentFlowMessage = error.message
+                                        }
+                                    }
+                                }
+                            )
+                        }
+                    }
+
+                    if (showsPrimaryActionButton(tenantDataStore, selectedMethodId, paymentMethods, activeMode)) {
+                        GradientButton(
+                            title = primaryActionTitle(
                                 tenantDataStore = tenantDataStore,
                                 selectedMethodId = selectedMethodId,
-                                mode = activeMode
+                                paymentMethods = paymentMethods,
+                                mode = activeMode,
+                                isStartingPaymentFlow = isStartingPaymentFlow
                             ),
+                            enabled = canStartPaymentFlow(tenantDataStore, selectedMethodId, paymentMethods, activeMode) && !isStartingPaymentFlow,
+                            onClick = {
+                                val selectedMethod = paymentMethods.firstOrNull { it.id == selectedMethodId } ?: return@GradientButton
+                                val prompt = if (tenantDataStore.tenantCoversProcessingFees(selectedMethod.kind)) null else managementPromptFor(tenantDataStore, selectedMethod.kind, activeMode)
+                                if (prompt != null) {
+                                    paymentFlowMessage = null
+                                    managementPrompt = prompt
+                                } else {
+                                    scope.launch {
+                                        continuePaymentFlow(selectedMethod.kind)
+                                    }
+                                }
+                            }
+                        )
+                    }
+
+                    paymentStatusMessage(
+                        tenantDataStore = tenantDataStore,
+                        selectedMethodId = selectedMethodId,
+                        paymentMethods = paymentMethods,
+                        mode = activeMode,
+                        paymentFlowMessage = paymentFlowMessage
+                    )?.let { message ->
+                        Text(
+                            text = message,
                             color = DoorTreeTheme.textSecondary
                         )
                     }
 
-                    paymentMethods.forEach { method ->
-                        val disabledReason = disabledReason(tenantDataStore, method.kind, activeMode)
-
-                        PaymentMethodRow(
-                            method = method,
-                            isSelected = selectedMethodId == method.id,
-                            isDisabled = disabledReason != null,
-                            disabledMessage = disabledReason,
-                            onClick = {
-                                if (disabledReason != null) {
-                                    return@PaymentMethodRow
-                                }
-
-                                hasUserSelectedMethod = true
-                                selectedMethodId = method.id
-                                paymentFlowMessage = null
-
-                                scope.launch {
-                                    runCatching {
-                                        if (!isParkingMode && method.kind != PaymentMethodItem.Kind.OneTimeBankTransfer) {
-                                            tenantDataStore.persistSharedRentPaymentSelection(method.kind)
-                                        }
-                                    }.onFailure { error ->
-                                        paymentFlowMessage = error.message
-                                    }
-
-                                    runCatching {
-                                        if (!isParkingMode && shouldDeactivateAutopayOnSelection(tenantDataStore, method.kind)) {
-                                            tenantDataStore.deactivateAutopayForOneTimePaymentIfNeeded()
-                                        }
-
-                                        if (shouldApplySelectedPaymentMethodImmediately(tenantDataStore, method.kind, isStartingPaymentFlow, activeMode)) {
-                                            continuePaymentFlow(method.kind)
-                                        }
-                                    }.onFailure { error ->
-                                        paymentFlowMessage = error.message
-                                    }
-                                }
-                            }
-                        )
-                    }
                 }
 
-                if (showsPrimaryActionButton(tenantDataStore, selectedMethodId, paymentMethods, activeMode)) {
-                    GradientButton(
-                        title = primaryActionTitle(
-                            tenantDataStore = tenantDataStore,
-                            selectedMethodId = selectedMethodId,
-                            paymentMethods = paymentMethods,
-                            mode = activeMode,
-                            isStartingPaymentFlow = isStartingPaymentFlow
-                        ),
-                        enabled = canStartPaymentFlow(tenantDataStore, selectedMethodId, paymentMethods, activeMode) && !isStartingPaymentFlow,
-                        onClick = {
-                            val selectedMethod = paymentMethods.firstOrNull { it.id == selectedMethodId } ?: return@GradientButton
-                            val prompt = if (tenantDataStore.tenantCoversProcessingFees(selectedMethod.kind)) null else managementPromptFor(tenantDataStore, selectedMethod.kind, activeMode)
-                            if (prompt != null) {
-                                paymentFlowMessage = null
-                                managementPrompt = prompt
-                            } else {
-                                scope.launch {
-                                    continuePaymentFlow(selectedMethod.kind)
-                                }
-                            }
-                        }
-                    )
+                if (optionsLoadError != null && tenantDataStore.hasVerifiedPayRentOptions) {
+                    Text(optionsLoadError.orEmpty(), color = DoorTreeTheme.textSecondary)
+                    TextButton(onClick = { scope.launch { loadPaymentOptions() } }) { Text("Retry") }
                 }
 
-                paymentStatusMessage(
-                    tenantDataStore = tenantDataStore,
-                    selectedMethodId = selectedMethodId,
-                    paymentMethods = paymentMethods,
-                    mode = activeMode,
-                    paymentFlowMessage = paymentFlowMessage
-                )?.let { message ->
+            }
+
+            if (if (isParkingMode) tenantDataStore.hasActiveParking else tenantDataStore.hasActiveLease) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = message,
-                        color = DoorTreeTheme.textSecondary
+                        text = L("payments.schedule_section"),
+                        color = DoorTreeTheme.textSecondary,
+                        fontWeight = FontWeight.SemiBold
                     )
-                }
-
-            }
-
-            if (optionsLoadError != null && tenantDataStore.hasVerifiedPayRentOptions) {
-                Text(optionsLoadError.orEmpty(), color = DoorTreeTheme.textSecondary)
-                TextButton(onClick = { scope.launch { loadPaymentOptions() } }) { Text("Retry") }
-            }
-
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = L("payments.schedule_section"),
-                    color = DoorTreeTheme.textSecondary,
-                    fontWeight = FontWeight.SemiBold
-                )
-                val entries = if (isParkingMode) tenantDataStore.parkingScheduleEntries else tenantDataStore.rentScheduleEntries
-                if (entries.isEmpty()) {
-                    SectionPlaceholder(
-                        systemName = "calendar.badge.clock",
-                        title = L("payments.schedule.empty_title"),
-                        message = L("payments.schedule.empty_message")
-                    )
-                } else {
-                    entries.forEach { entry ->
-                        RentScheduleRow(entry = entry)
+                    val entries = if (isParkingMode) tenantDataStore.parkingScheduleEntries else tenantDataStore.rentScheduleEntries
+                    if (entries.isEmpty()) {
+                        SectionPlaceholder(
+                            systemName = "calendar.badge.clock",
+                            title = L("payments.schedule.empty_title"),
+                            message = L("payments.schedule.empty_message")
+                        )
+                    } else {
+                        entries.forEach { entry ->
+                            RentScheduleRow(entry = entry)
+                        }
                     }
                 }
             }
-
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
                     text = L("payments.history_section"),

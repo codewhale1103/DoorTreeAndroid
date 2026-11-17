@@ -143,7 +143,7 @@ fun MaintenanceView(
                     color = DoorTreeTheme.textSecondary,
                     fontWeight = FontWeight.Bold
                 )
-                if (tenantDataStore.maintenanceRequests.isEmpty() && !tenantDataStore.isLoadingMaintenanceRequests && tenantDataStore.maintenanceRequestsError == null) {
+                if (tenantDataStore.maintenanceRequests.isEmpty() && !tenantDataStore.isLoadingMaintenanceRequests && tenantDataStore.maintenanceRequestsError == null && !tenantDataStore.canShowMoreMaintenanceRequests) {
                     SectionPlaceholder(
                         systemName = "wrench.and.screwdriver",
                         title = "No active requests",
@@ -159,14 +159,16 @@ fun MaintenanceView(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         sortedActiveRequests.forEach { request ->
-                            DismissiblePendingRequestRow(
-                                request = request,
-                                subtitle = LF("requests.submitted_format", request.submittedDate),
-                                onClick = { onOpenRequest(request) },
-                                onDeleteConfirmed = {
-                                    tenantDataStore.deleteMaintenanceRequest(request)
-                                }
-                            )
+                            androidx.compose.runtime.key(request.id) {
+                                DismissiblePendingRequestRow(
+                                    request = request,
+                                    subtitle = LF("requests.submitted_format", request.submittedDate),
+                                    onClick = { onOpenRequest(request) },
+                                    onDeleteConfirmed = {
+                                        tenantDataStore.deleteMaintenanceRequest(request)
+                                    }
+                                )
+                            }
                         }
                         RequestPaginationControls(tenantDataStore)
                     }
@@ -197,7 +199,7 @@ private fun PendingInvoiceRow(
     ) {
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
-                text = invoice.invoiceNumber.ifBlank { L("maintenance.invoice.title") },
+                text = invoice.displayNumber.ifBlank { L("maintenance.invoice.title") },
                 color = DoorTreeTheme.textPrimary,
                 fontWeight = FontWeight.Bold
             )

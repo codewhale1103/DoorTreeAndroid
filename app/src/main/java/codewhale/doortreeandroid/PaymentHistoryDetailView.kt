@@ -526,7 +526,7 @@ private object DoorTreeReceiptPdfRenderer {
         val detailsX = margin + panelWidth + gap + 18f
         drawText(canvas, "Invoice Details", detailsX, y + 30f, 12f, slate900, bold = true)
         val detailRows = listOf(
-            "Invoice #" to (invoice?.invoiceNumber?.takeIf { it.isNotBlank() } ?: item.id),
+            "Invoice #" to (invoice?.displayNumber?.takeIf { it.isNotBlank() } ?: item.invoiceNumber.ifBlank { "—" }),
             "Type" to item.title,
             "Issue Date" to (invoice?.issueDate ?: item.date),
             "Due Date" to (invoice?.dueDate ?: item.date)

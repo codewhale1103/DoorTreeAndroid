@@ -1,106 +1,110 @@
 [
     {
-        "merged": "codewhale.doortreeandroid.app-debug-77:/drawable_ic_launcher_background.xml.flat",
-        "source": "codewhale.doortreeandroid.app-main-79:/drawable/ic_launcher_background.xml"
+        "merged": "codewhale.doortreeandroid.app-debug-78:/drawable_doortree_logo_black.png.flat",
+        "source": "codewhale.doortreeandroid.app-main-80:/drawable/doortree_logo_black.png"
     },
     {
-        "merged": "codewhale.doortreeandroid.app-debug-77:/mipmap-anydpi-v26_ic_launcher_round.xml.flat",
-        "source": "codewhale.doortreeandroid.app-main-79:/mipmap-anydpi-v26/ic_launcher_round.xml"
+        "merged": "codewhale.doortreeandroid.app-debug-78:/mipmap-xxxhdpi_ic_launcher_round.webp.flat",
+        "source": "codewhale.doortreeandroid.app-main-80:/mipmap-xxxhdpi/ic_launcher_round.webp"
     },
     {
-        "merged": "codewhale.doortreeandroid.app-debug-77:/mipmap-mdpi_ic_launcher_foreground.webp.flat",
-        "source": "codewhale.doortreeandroid.app-main-79:/mipmap-mdpi/ic_launcher_foreground.webp"
+        "merged": "codewhale.doortreeandroid.app-debug-78:/xml_data_extraction_rules.xml.flat",
+        "source": "codewhale.doortreeandroid.app-main-80:/xml/data_extraction_rules.xml"
     },
     {
-        "merged": "codewhale.doortreeandroid.app-debug-77:/mipmap-mdpi_ic_launcher_round.webp.flat",
-        "source": "codewhale.doortreeandroid.app-main-79:/mipmap-mdpi/ic_launcher_round.webp"
+        "merged": "codewhale.doortreeandroid.app-debug-78:/xml_backup_rules.xml.flat",
+        "source": "codewhale.doortreeandroid.app-main-80:/xml/backup_rules.xml"
     },
     {
-        "merged": "codewhale.doortreeandroid.app-debug-77:/drawable_doortree_logo.png.flat",
-        "source": "codewhale.doortreeandroid.app-main-79:/drawable/doortree_logo.png"
+        "merged": "codewhale.doortreeandroid.app-debug-78:/mipmap-mdpi_ic_launcher_round.webp.flat",
+        "source": "codewhale.doortreeandroid.app-main-80:/mipmap-mdpi/ic_launcher_round.webp"
     },
     {
-        "merged": "codewhale.doortreeandroid.app-debug-77:/xml_file_paths.xml.flat",
-        "source": "codewhale.doortreeandroid.app-main-79:/xml/file_paths.xml"
+        "merged": "codewhale.doortreeandroid.app-debug-78:/drawable_google_g.png.flat",
+        "source": "codewhale.doortreeandroid.app-main-80:/drawable/google_g.png"
     },
     {
-        "merged": "codewhale.doortreeandroid.app-debug-77:/mipmap-xhdpi_ic_launcher_round.webp.flat",
-        "source": "codewhale.doortreeandroid.app-main-79:/mipmap-xhdpi/ic_launcher_round.webp"
+        "merged": "codewhale.doortreeandroid.app-debug-78:/mipmap-xxhdpi_ic_launcher_round.webp.flat",
+        "source": "codewhale.doortreeandroid.app-main-80:/mipmap-xxhdpi/ic_launcher_round.webp"
     },
     {
-        "merged": "codewhale.doortreeandroid.app-debug-77:/mipmap-hdpi_ic_launcher.webp.flat",
-        "source": "codewhale.doortreeandroid.app-main-79:/mipmap-hdpi/ic_launcher.webp"
+        "merged": "codewhale.doortreeandroid.app-debug-78:/drawable_ic_stat_doortree.xml.flat",
+        "source": "codewhale.doortreeandroid.app-main-80:/drawable/ic_stat_doortree.xml"
     },
     {
-        "merged": "codewhale.doortreeandroid.app-debug-77:/xml_backup_rules.xml.flat",
-        "source": "codewhale.doortreeandroid.app-main-79:/xml/backup_rules.xml"
+        "merged": "codewhale.doortreeandroid.app-debug-78:/drawable_codewhale_logo.png.flat",
+        "source": "codewhale.doortreeandroid.app-main-80:/drawable/codewhale_logo.png"
     },
     {
-        "merged": "codewhale.doortreeandroid.app-debug-77:/mipmap-xhdpi_ic_launcher.webp.flat",
-        "source": "codewhale.doortreeandroid.app-main-79:/mipmap-xhdpi/ic_launcher.webp"
+        "merged": "codewhale.doortreeandroid.app-debug-78:/mipmap-xxxhdpi_ic_launcher.webp.flat",
+        "source": "codewhale.doortreeandroid.app-main-80:/mipmap-xxxhdpi/ic_launcher.webp"
     },
     {
-        "merged": "codewhale.doortreeandroid.app-debug-77:/drawable_google_g.png.flat",
-        "source": "codewhale.doortreeandroid.app-main-79:/drawable/google_g.png"
+        "merged": "codewhale.doortreeandroid.app-debug-78:/mipmap-xhdpi_ic_launcher.webp.flat",
+        "source": "codewhale.doortreeandroid.app-main-80:/mipmap-xhdpi/ic_launcher.webp"
     },
     {
-        "merged": "codewhale.doortreeandroid.app-debug-77:/mipmap-hdpi_ic_launcher_foreground.webp.flat",
-        "source": "codewhale.doortreeandroid.app-main-79:/mipmap-hdpi/ic_launcher_foreground.webp"
+        "merged": "codewhale.doortreeandroid.app-debug-78:/drawable_ic_launcher_foreground.xml.flat",
+        "source": "codewhale.doortreeandroid.app-main-80:/drawable/ic_launcher_foreground.xml"
     },
     {
-        "merged": "codewhale.doortreeandroid.app-debug-77:/drawable_doortree_logo_black.png.flat",
-        "source": "codewhale.doortreeandroid.app-main-79:/drawable/doortree_logo_black.png"
+        "merged": "codewhale.doortreeandroid.app-debug-78:/mipmap-xxxhdpi_ic_launcher_foreground.webp.flat",
+        "source": "codewhale.doortreeandroid.app-main-80:/mipmap-xxxhdpi/ic_launcher_foreground.webp"
     },
     {
-        "merged": "codewhale.doortreeandroid.app-debug-77:/mipmap-xxxhdpi_ic_launcher.webp.flat",
-        "source": "codewhale.doortreeandroid.app-main-79:/mipmap-xxxhdpi/ic_launcher.webp"
+        "merged": "codewhale.doortreeandroid.app-debug-78:/xml_file_paths.xml.flat",
+        "source": "codewhale.doortreeandroid.app-main-80:/xml/file_paths.xml"
     },
     {
-        "merged": "codewhale.doortreeandroid.app-debug-77:/drawable_ic_launcher_foreground.xml.flat",
-        "source": "codewhale.doortreeandroid.app-main-79:/drawable/ic_launcher_foreground.xml"
+        "merged": "codewhale.doortreeandroid.app-debug-78:/mipmap-mdpi_ic_launcher.webp.flat",
+        "source": "codewhale.doortreeandroid.app-main-80:/mipmap-mdpi/ic_launcher.webp"
     },
     {
-        "merged": "codewhale.doortreeandroid.app-debug-77:/mipmap-xxxhdpi_ic_launcher_foreground.webp.flat",
-        "source": "codewhale.doortreeandroid.app-main-79:/mipmap-xxxhdpi/ic_launcher_foreground.webp"
+        "merged": "codewhale.doortreeandroid.app-debug-78:/mipmap-xhdpi_ic_launcher_round.webp.flat",
+        "source": "codewhale.doortreeandroid.app-main-80:/mipmap-xhdpi/ic_launcher_round.webp"
     },
     {
-        "merged": "codewhale.doortreeandroid.app-debug-77:/mipmap-hdpi_ic_launcher_round.webp.flat",
-        "source": "codewhale.doortreeandroid.app-main-79:/mipmap-hdpi/ic_launcher_round.webp"
+        "merged": "codewhale.doortreeandroid.app-debug-78:/mipmap-hdpi_ic_launcher_round.webp.flat",
+        "source": "codewhale.doortreeandroid.app-main-80:/mipmap-hdpi/ic_launcher_round.webp"
     },
     {
-        "merged": "codewhale.doortreeandroid.app-debug-77:/mipmap-anydpi-v26_ic_launcher.xml.flat",
-        "source": "codewhale.doortreeandroid.app-main-79:/mipmap-anydpi-v26/ic_launcher.xml"
+        "merged": "codewhale.doortreeandroid.app-debug-78:/mipmap-anydpi-v26_ic_launcher_round.xml.flat",
+        "source": "codewhale.doortreeandroid.app-main-80:/mipmap-anydpi-v26/ic_launcher_round.xml"
     },
     {
-        "merged": "codewhale.doortreeandroid.app-debug-77:/mipmap-xxhdpi_ic_launcher.webp.flat",
-        "source": "codewhale.doortreeandroid.app-main-79:/mipmap-xxhdpi/ic_launcher.webp"
+        "merged": "codewhale.doortreeandroid.app-debug-78:/mipmap-xxhdpi_ic_launcher.webp.flat",
+        "source": "codewhale.doortreeandroid.app-main-80:/mipmap-xxhdpi/ic_launcher.webp"
     },
     {
-        "merged": "codewhale.doortreeandroid.app-debug-77:/mipmap-xxhdpi_ic_launcher_round.webp.flat",
-        "source": "codewhale.doortreeandroid.app-main-79:/mipmap-xxhdpi/ic_launcher_round.webp"
+        "merged": "codewhale.doortreeandroid.app-debug-78:/mipmap-hdpi_ic_launcher.webp.flat",
+        "source": "codewhale.doortreeandroid.app-main-80:/mipmap-hdpi/ic_launcher.webp"
     },
     {
-        "merged": "codewhale.doortreeandroid.app-debug-77:/xml_data_extraction_rules.xml.flat",
-        "source": "codewhale.doortreeandroid.app-main-79:/xml/data_extraction_rules.xml"
+        "merged": "codewhale.doortreeandroid.app-debug-78:/drawable_ic_launcher_background.xml.flat",
+        "source": "codewhale.doortreeandroid.app-main-80:/drawable/ic_launcher_background.xml"
     },
     {
-        "merged": "codewhale.doortreeandroid.app-debug-77:/mipmap-xxxhdpi_ic_launcher_round.webp.flat",
-        "source": "codewhale.doortreeandroid.app-main-79:/mipmap-xxxhdpi/ic_launcher_round.webp"
+        "merged": "codewhale.doortreeandroid.app-debug-78:/mipmap-hdpi_ic_launcher_foreground.webp.flat",
+        "source": "codewhale.doortreeandroid.app-main-80:/mipmap-hdpi/ic_launcher_foreground.webp"
     },
     {
-        "merged": "codewhale.doortreeandroid.app-debug-77:/mipmap-xxhdpi_ic_launcher_foreground.webp.flat",
-        "source": "codewhale.doortreeandroid.app-main-79:/mipmap-xxhdpi/ic_launcher_foreground.webp"
+        "merged": "codewhale.doortreeandroid.app-debug-78:/mipmap-xhdpi_ic_launcher_foreground.webp.flat",
+        "source": "codewhale.doortreeandroid.app-main-80:/mipmap-xhdpi/ic_launcher_foreground.webp"
     },
     {
-        "merged": "codewhale.doortreeandroid.app-debug-77:/drawable_codewhale_logo.png.flat",
-        "source": "codewhale.doortreeandroid.app-main-79:/drawable/codewhale_logo.png"
+        "merged": "codewhale.doortreeandroid.app-debug-78:/mipmap-xxhdpi_ic_launcher_foreground.webp.flat",
+        "source": "codewhale.doortreeandroid.app-main-80:/mipmap-xxhdpi/ic_launcher_foreground.webp"
     },
     {
-        "merged": "codewhale.doortreeandroid.app-debug-77:/mipmap-xhdpi_ic_launcher_foreground.webp.flat",
-        "source": "codewhale.doortreeandroid.app-main-79:/mipmap-xhdpi/ic_launcher_foreground.webp"
+        "merged": "codewhale.doortreeandroid.app-debug-78:/mipmap-anydpi-v26_ic_launcher.xml.flat",
+        "source": "codewhale.doortreeandroid.app-main-80:/mipmap-anydpi-v26/ic_launcher.xml"
     },
     {
-        "merged": "codewhale.doortreeandroid.app-debug-77:/mipmap-mdpi_ic_launcher.webp.flat",
-        "source": "codewhale.doortreeandroid.app-main-79:/mipmap-mdpi/ic_launcher.webp"
+        "merged": "codewhale.doortreeandroid.app-debug-78:/mipmap-mdpi_ic_launcher_foreground.webp.flat",
+        "source": "codewhale.doortreeandroid.app-main-80:/mipmap-mdpi/ic_launcher_foreground.webp"
+    },
+    {
+        "merged": "codewhale.doortreeandroid.app-debug-78:/drawable_doortree_logo.png.flat",
+        "source": "codewhale.doortreeandroid.app-main-80:/drawable/doortree_logo.png"
     }
 ]

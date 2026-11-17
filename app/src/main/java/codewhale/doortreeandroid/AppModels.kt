@@ -304,6 +304,7 @@ data class InteracTransferDetails(
 )
 
 data class RentLedgerEntry(
+    val invoiceNumber: String = "",
     val id: String,
     val dueDate: String,
     val dueDateDisplay: String,
@@ -412,6 +413,7 @@ sealed interface DashboardPaymentHistorySource {
 }
 
 data class DashboardPaymentHistoryItem(
+    val invoiceNumber: String = "",
     val id: String,
     val title: String,
     val date: String,
@@ -477,9 +479,13 @@ data class PendingInvoiceItem(
     val lineItems: List<InvoiceLineItem>,
     val stripe: PendingInvoiceStripeDetails? = null,
     val sortDate: LocalDate? = null,
+    val displayInvoiceNumber: String = "",
     val paymentIssueDate: String = "",
     val paymentCompanyId: String = ""
 ) {
+    val displayNumber: String
+        get() = displayInvoiceNumber.ifBlank { if (invoiceNumber.startsWith("RENT-")) L("maintenance.invoice.title") else invoiceNumber }
+
     val hostedCheckoutUrl: String?
         get() = stripe
             ?.takeIf { it.isActive && it.paymentLinkUrl.isNotBlank() }
@@ -748,33 +754,46 @@ data class NotificationCenterItem(
     val isUnread: Boolean
 )
 
-enum class NotificationSettingKey(val firebaseKey: String) {
-    PaymentReminders("paymentReminders"),
-    MaintenanceUpdates("maintenanceUpdates"),
-    Messages("messages")
+enum class NotificationSettingKey(val firebaseKey: String, val titleKey: String) {
+    PaymentReminders("paymentReminders", "profile.payment_reminders"),
+    MaintenanceUpdates("maintenanceUpdates", "profile.maintenance_updates"),
+    Messages("messages", "profile.messages"),
+    TenantNotices("tenantNotices", "notification_settings.tenant_notices"),
+    RentIncreases("rentIncreases", "notification_settings.rent_increases"),
+    Rl31Documents("rl31Documents", "notification_settings.rl31_documents"),
+    LeaseSigning("leaseSigning", "notification_settings.lease_signing")
 }
 
 data class NotificationPreferences(
     val paymentReminders: Boolean,
     val maintenanceUpdates: Boolean,
     val messages: Boolean,
-    val faceID: Boolean
+    val faceID: Boolean,
+    val tenantNotices: Boolean = true,
+    val rentIncreases: Boolean = true,
+    val rl31Documents: Boolean = true,
+    val leaseSigning: Boolean = true
 ) {
-    fun updating(key: NotificationSettingKey, isEnabled: Boolean): NotificationPreferences {
-        return when (key) {
-            NotificationSettingKey.PaymentReminders -> copy(paymentReminders = isEnabled)
-            NotificationSettingKey.MaintenanceUpdates -> copy(maintenanceUpdates = isEnabled)
-            NotificationSettingKey.Messages -> copy(messages = isEnabled)
-        }
+    fun isEnabled(key: NotificationSettingKey): Boolean = when (key) {
+        NotificationSettingKey.PaymentReminders -> paymentReminders
+        NotificationSettingKey.MaintenanceUpdates -> maintenanceUpdates
+        NotificationSettingKey.Messages -> messages
+        NotificationSettingKey.TenantNotices -> tenantNotices
+        NotificationSettingKey.RentIncreases -> rentIncreases
+        NotificationSettingKey.Rl31Documents -> rl31Documents
+        NotificationSettingKey.LeaseSigning -> leaseSigning
     }
-
+    fun updating(key: NotificationSettingKey, isEnabled: Boolean): NotificationPreferences = when (key) {
+        NotificationSettingKey.PaymentReminders -> copy(paymentReminders = isEnabled)
+        NotificationSettingKey.MaintenanceUpdates -> copy(maintenanceUpdates = isEnabled)
+        NotificationSettingKey.Messages -> copy(messages = isEnabled)
+        NotificationSettingKey.TenantNotices -> copy(tenantNotices = isEnabled)
+        NotificationSettingKey.RentIncreases -> copy(rentIncreases = isEnabled)
+        NotificationSettingKey.Rl31Documents -> copy(rl31Documents = isEnabled)
+        NotificationSettingKey.LeaseSigning -> copy(leaseSigning = isEnabled)
+    }
     companion object {
-        val Default = NotificationPreferences(
-            paymentReminders = true,
-            maintenanceUpdates = true,
-            messages = true,
-            faceID = true
-        )
+        val Default = NotificationPreferences(paymentReminders = true, maintenanceUpdates = true, messages = true, faceID = true)
     }
 }
 

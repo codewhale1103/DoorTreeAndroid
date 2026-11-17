@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="codewhale.doortreeandroid.ExampleUnitTest" tests="1" skipped="0" failures="0" errors="0" timestamp="2026-04-03T20:26:03.988Z" hostname="Claudio-Pietrantonios-MacBook-Pro-2.local" time="0.001">
+<testsuite name="codewhale.doortreeandroid.ExampleUnitTest" tests="1" skipped="0" failures="0" errors="0" timestamp="2026-11-17T06:03:40.990Z" hostname="Claudio-Pietrantonios-MacBook-Pro-2.local" time="0.0">
   <properties/>
-  <testcase name="placeholder" classname="codewhale.doortreeandroid.ExampleUnitTest" time="0.001"/>
+  <testcase name="placeholder" classname="codewhale.doortreeandroid.ExampleUnitTest" time="0.0"/>
   <system-out><![CDATA[]]></system-out>
   <system-err><![CDATA[]]></system-err>
 </testsuite>

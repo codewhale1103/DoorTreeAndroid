@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources xmlns:ns1="http://schemas.android.com/tools">
+<resources xmlns:tools="http://schemas.android.com/tools">
     <color name="launcher_background">#F4EEE6</color>
     <string name="app_name">DoorTree</string>
     <string name="default_web_client_id" translatable="false">714077093692-de2795aot6sh3k17r1fiulm8tvl0psop.apps.googleusercontent.com</string>
@@ -14,6 +14,6 @@
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
-        <item name="android:windowLightStatusBar" ns1:targetApi="m">true</item>
+        <item name="android:windowLightStatusBar" tools:targetApi="m">true</item>
     </style>
 </resources>

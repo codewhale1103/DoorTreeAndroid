@@ -79,6 +79,7 @@ data class TenantRecord(
     val lateFeeAmount: Double?,
     val leaseEnd: String,
     val leaseEnded: Boolean,
+    val leaseEarlyEndDate: String,
     val leaseStart: String,
     val postalCode: String,
     val propertyId: String,
@@ -92,9 +93,18 @@ data class TenantRecord(
     val unitNumber: String,
     val userType: String,
     val parkingInfo: TenantParkingInfo?,
+    val parkingEndDate: String,
+    val parkingLeaseEnded: Boolean,
     val rentPayment: TenantRentPaymentState,
     val stripeConnectAssociation: TenantStripeConnectAssociationState
 ) {
+    val hasActiveParking: Boolean
+        get() = landlordUID.isNotBlank() && RentScheduleBuilder.isParkingActive(parkingLeaseEnded, parkingInfo?.unit.orEmpty(), parkingEndDate)
+
+    val hasActiveLease: Boolean
+        get() = !leaseEnded && landlordUID.isNotBlank() && leaseStart.isNotBlank() && unitNumber.isNotBlank()
+            && (propertyId.isNotBlank() || propertyName.isNotBlank())
+
     val tenantProfile: TenantProfile
         get() = TenantProfile(
             name = displayName,
@@ -183,6 +193,7 @@ data class TenantRecord(
                 lateFeeAmount = snapshot["lateFeeAmount"].doubleValue(),
                 leaseEnd = snapshot["leaseEnd"].stringValue(),
                 leaseEnded = snapshot["leaseEnded"]?.jsonPrimitive?.booleanOrNull ?: false,
+                leaseEarlyEndDate = snapshot["leaseEarlyEndDate"].stringValue(),
                 leaseStart = snapshot["leaseStart"].stringValue(),
                 postalCode = snapshot["postalCode"].stringValue(),
                 propertyId = snapshot["propertyId"].stringValue(),
@@ -193,9 +204,11 @@ data class TenantRecord(
                 securityDeposit = snapshot["securityDeposit"].doubleValue(),
                 squareFootage = snapshot["squarefootage"].doubleValue(),
                 streetAddress = snapshot["streetAddress"].stringValue(),
-                unitNumber = snapshot["unitNumber"].stringValue(),
+                unitNumber = snapshot["unitNumber"].stringValue().ifBlank { snapshot["unit"].stringValue() },
                 userType = snapshot["userType"].stringValue(),
                 parkingInfo = parkingInfo(snapshot["parking"]),
+                parkingEndDate = (snapshot["parking"] as? JsonObject)?.get("endDate").stringValue(),
+                parkingLeaseEnded = (snapshot["parking"] as? JsonObject)?.get("leaseEnded")?.jsonPrimitive?.booleanOrNull == true,
                 rentPayment = rentPaymentState(snapshot["rentPayment"]),
                 stripeConnectAssociation = stripeConnectAssociation(snapshot["stripeConnect"])
             )
@@ -520,11 +533,133 @@ data class TenantRecord(
 
 data class TenantPaymentReview(val id: String, val requiresAcceptance: Boolean, val warning: String)
 
+data class LeaseSigningRequestItem(
+    val id: String,
+    val sessionId: String,
+    val signerId: String,
+    val propertyLabel: String,
+    val status: String,
+    val language: String,
+    val signedCount: Int,
+    val signerCount: Int
+)
+
 class TenantDataStore(
     private val authSession: AuthSessionStore,
     private val context: Context
 ) {
     private val restClient = FirebaseRestClient()
+    var leaseSigningRequests by mutableStateOf<List<LeaseSigningRequestItem>>(emptyList())
+        private set
+    var leaseSigningError by mutableStateOf<String?>(null)
+        private set
+    private var leaseSigningReference: DatabaseReference? = null
+    private var leaseSigningListener: ValueEventListener? = null
+    val pendingLeaseSignatureCount: Int get() = leaseSigningRequests.count { it.status == "pending" }
+
+    val pendingLeaseSigningRequests: List<LeaseSigningRequestItem>
+        get() = pendingLeaseSigningRequests(leaseSigningRequests)
+
+    val completedLeaseDocuments: List<DocumentItem>
+        get() = completedLeaseSigningRequests(leaseSigningRequests).map {
+            DocumentItem(id = "signed-lease-${it.sessionId}", filename = L("lease.signed_document"),
+                subtitle = it.propertyLabel, storageReference = it.id, read = true, status = "signed-lease")
+        }
+
+    val leaseViewDocuments: List<DocumentItem> get() = completedLeaseDocuments + documents
+    var leaseDocumentsError by mutableStateOf<String?>(null)
+        private set
+
+    private suspend fun uploadedLeaseDocuments(): List<DocumentItem> {
+        if (tenantRecord?.landlordUID.isNullOrBlank()) { leaseDocumentsError = null; return emptyList() }
+        val uid = activeUid
+        return try {
+            val result = callPaymentFunction("getTenantLeaseDocuments", buildJsonObject {})
+            if (activeUid != uid) return emptyList()
+            leaseDocumentsError = null
+            (result["documents"] as? JsonArray)?.mapNotNull { element ->
+                val row = element as? JsonObject ?: return@mapNotNull null
+                val id = row["id"].stringValue()
+                val directory = row["directoryId"].stringValue()
+                if (id.isBlank() || directory.isBlank()) return@mapNotNull null
+                DocumentItem(id = "uploaded-lease-$directory-$id", filename = row["name"].stringValue().ifBlank { L("lease.document") },
+                    subtitle = formatLeaseDocumentDate(row["date"].stringValue()), storageReference = "$directory/$id",
+                    read = true, status = "uploaded-lease")
+            }.orEmpty()
+        } catch (exception: Exception) {
+            if (exception is kotlinx.coroutines.CancellationException) throw exception
+            if (activeUid == uid) leaseDocumentsError = L("lease.documents_load_error")
+            emptyList()
+        }
+    }
+
+    suspend fun openLeaseDocument(document: DocumentItem): DocumentItem {
+        val data = when (document.status) {
+            "signed-lease" -> {
+                val item = leaseSigningRequests.firstOrNull { it.id == document.storageReference && it.status == "complete" }
+                    ?: error(L("lease.document_open_error"))
+                buildJsonObject { put("sessionId", JsonPrimitive(item.sessionId)); put("signerId", JsonPrimitive(item.signerId)) }
+            }
+            "uploaded-lease" -> {
+                val parts = document.storageReference.split('/', limit = 2)
+                check(parts.size == 2) { L("lease.document_open_error") }
+                buildJsonObject { put("directoryId", JsonPrimitive(parts[0])); put("documentId", JsonPrimitive(parts[1])) }
+            }
+            else -> { markDocumentRead(document); return document }
+        }
+        val result = callPaymentFunction("getTenantLeaseDocuments", data)
+        val url = result["url"].stringValue()
+        check(android.net.Uri.parse(url).scheme == "https") { L("lease.document_open_error") }
+        return document.copy(url = url, storageReference = "", read = true)
+    }
+
+    suspend fun openLeaseSigning(item: LeaseSigningRequestItem): String {
+        val result = callPaymentFunction("getLeaseSigningAppLink", buildJsonObject {
+            put("sessionId", JsonPrimitive(item.sessionId)); put("signerId", JsonPrimitive(item.signerId))
+        })
+        val url = result["url"].stringValue()
+        val uri = android.net.Uri.parse(url)
+        check(uri.scheme == "https" && uri.host == "doortree.co") { "Unable to open the personal signing link." }
+        return url
+    }
+
+    private fun observeLeaseSigning(uid: String) {
+        val reference = realtimeDatabase.child("leaseSigningInbox").child(uid)
+        if (leaseSigningReference?.toString() == reference.toString() && leaseSigningListener != null) return
+        stopObservingLeaseSigning()
+        leaseSigningReference = reference
+        val listener = object : ValueEventListener {
+            override fun onDataChange(snapshot: DataSnapshot) {
+                if (activeUid != uid) return
+                leaseSigningRequests = snapshot.children.mapNotNull { row ->
+                    val sessionId = row.child("sessionId").value as? String ?: return@mapNotNull null
+                    val signerId = row.child("signerId").value as? String ?: return@mapNotNull null
+                    val status = row.child("status").value as? String ?: return@mapNotNull null
+                    if (status == "cancelled") return@mapNotNull null
+                    LeaseSigningRequestItem(row.key.orEmpty(), sessionId, signerId,
+                        row.child("propertyLabel").value as? String ?: "Lease", status,
+                        row.child("language").value as? String ?: "en",
+                        (row.child("signedCount").value as? Number)?.toInt() ?: 0,
+                        (row.child("signerCount").value as? Number)?.toInt() ?: 0)
+                }.sortedBy { it.id }
+                leaseSigningError = null
+            }
+            override fun onCancelled(error: DatabaseError) {
+                if (activeUid == uid) leaseSigningError = "Lease signing requests are temporarily unavailable."
+            }
+        }
+        leaseSigningListener = listener
+        reference.addValueEventListener(listener)
+    }
+
+    private fun stopObservingLeaseSigning() {
+        leaseSigningListener?.let { listener -> leaseSigningReference?.removeEventListener(listener) }
+        leaseSigningReference = null
+        leaseSigningListener = null
+        leaseSigningRequests = emptyList()
+        leaseSigningError = null
+    }
+
     private val realtimeDatabase = FirebaseDatabase.getInstance(FirebaseConfig.databaseUrl).reference
     private val storage = FirebaseStorage.getInstance("gs://${FirebaseConfig.storageBucket}")
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -541,6 +676,10 @@ class TenantDataStore(
         private set
     var parkingEntries by mutableStateOf<List<ParkingLedgerEntry>>(emptyList())
         private set
+    var notificationSettingsSaving by mutableStateOf<Set<NotificationSettingKey>>(emptySet())
+        private set
+    var notificationSettingsError by mutableStateOf<String?>(null)
+        private set
     var notificationPreferences by mutableStateOf(DoorTreeSampleData.notificationPreferences)
         private set
     var pendingInvoices by mutableStateOf<List<PendingInvoiceItem>>(emptyList())
@@ -548,6 +687,8 @@ class TenantDataStore(
     var invoices by mutableStateOf<List<PendingInvoiceItem>>(emptyList())
         private set
     var documents by mutableStateOf<List<DocumentItem>>(emptyList())
+        private set
+    var dismissedNotificationIds by mutableStateOf<Set<String>>(emptySet())
         private set
     var notices by mutableStateOf<List<NoticeItem>>(emptyList())
         private set
@@ -823,7 +964,8 @@ class TenantDataStore(
     private var optionsPreparation: Deferred<Unit>? = null
     private val currentPayRentOptionsScope: List<String>
         get() = listOf(activeUid.orEmpty(), tenantRecord?.landlordUID.orEmpty(),
-            tenantRecord?.propertyId.orEmpty(), tenantRecord?.propertyName.orEmpty())
+            tenantRecord?.propertyId.orEmpty(), tenantRecord?.propertyName.orEmpty(),
+            tenantRecord?.unitNumber.orEmpty(), tenantRecord?.leaseStart.orEmpty(), hasActiveLease.toString(), hasActiveParking.toString())
 
     val hasVerifiedPayRentOptions: Boolean
         get() = payRentCollectionSettings != null && payRentOptionsScope == currentPayRentOptionsScope
@@ -837,6 +979,11 @@ class TenantDataStore(
 
     suspend fun loadPayRentOptions() {
         if (tenantRecord == null) refresh()
+        if (tenantRecord != null && !hasActiveLease && !hasActiveParking) {
+            payRentCollectionSettings = null
+            payRentOptionsScope = emptyList()
+            return
+        }
         val uid = activeUid ?: throw IllegalStateException(L("payments.error.sign_in_again"))
         val landlordUid = tenantRecord?.landlordUID?.takeIf { it.isNotBlank() }
             ?: throw IllegalStateException("Unable to load payment options. Please try again.")
@@ -883,6 +1030,7 @@ class TenantDataStore(
                 .filter { it.isPaid }
                 .map { entry ->
                     (entry.sortDate ?: LocalDate.MIN) to DashboardPaymentHistoryItem(
+                        invoiceNumber = entry.invoiceNumber,
                         id = "rent-${entry.dueDateDisplay}-${entry.amount}",
                         title = "Rent",
                         date = entry.dueDateDisplay,
@@ -908,7 +1056,7 @@ class TenantDataStore(
                 .map { invoice ->
                     (invoice.sortDate ?: LocalDate.MIN) to DashboardPaymentHistoryItem(
                         id = "invoice-${invoice.id}",
-                        title = invoice.invoiceNumber.ifBlank { L("maintenance.invoice.title") },
+                        title = invoice.displayNumber.ifBlank { L("maintenance.invoice.title") },
                         date = invoice.dueDate,
                         amount = invoice.total,
                         status = StatusBadgeStyle.Paid,
@@ -925,16 +1073,22 @@ class TenantDataStore(
         get() = paymentHistory.filter { it.status == StatusBadgeStyle.Paid }
 
     val unreadDocumentCount: Int
-        get() = documents.count { it.shouldShowNotificationBadge }
+        get() = documents.count { it.shouldShowNotificationBadge } + pendingLeaseSignatureCount
 
     val unreadNoticeCount: Int
         get() = notices.count { it.isUnread }
 
+    val hasActiveLease: Boolean
+        get() = tenantRecord?.hasActiveLease == true
+
     val dueRentPaymentCount: Int
-        get() = rentEntries.count { !it.isPaid && it.statusStyle == StatusBadgeStyle.Due }
+        get() = if (hasActiveLease) rentEntries.count { !it.isPaid && it.statusStyle == StatusBadgeStyle.Due } else 0
+
+    val hasActiveParking: Boolean
+        get() = tenantRecord?.hasActiveParking == true
 
     val dueParkingPaymentCount: Int
-        get() = parkingEntries.count { !it.isPaid && it.statusStyle == StatusBadgeStyle.Due }
+        get() = if (!hasActiveParking) 0 else parkingEntries.count { !it.isPaid && it.statusStyle == StatusBadgeStyle.Due }
 
     val duePaymentCount: Int
         get() = dueRentPaymentCount + dueParkingPaymentCount
@@ -947,7 +1101,7 @@ class TenantDataStore(
         )
 
     val parkingScheduleEntries: List<RentScheduleEntry>
-        get() = parkingEntries
+        get() = if (!hasActiveParking) emptyList() else parkingEntries
             .sortedBy { it.sortDate ?: LocalDate.MIN }
             .mapNotNull { entry ->
                 val dueDate = entry.sortDate ?: return@mapNotNull null
@@ -987,6 +1141,7 @@ class TenantDataStore(
 
     val currentParkingEntry: ParkingLedgerEntry?
         get() {
+            if (!hasActiveParking) return null
             val sortedEntries = parkingEntries.sortedBy { it.sortDate ?: LocalDate.MAX }
             val today = LocalDate.now()
             val nextDue = sortedEntries.firstOrNull { entry ->
@@ -1001,6 +1156,7 @@ class TenantDataStore(
 
     val nextParkingEntry: ParkingLedgerEntry?
         get() {
+            if (!hasActiveParking) return null
             val sortedEntries = parkingEntries.sortedBy { it.sortDate ?: LocalDate.MAX }
             val today = LocalDate.now()
             val nextDue = sortedEntries.firstOrNull { entry ->
@@ -1011,6 +1167,7 @@ class TenantDataStore(
 
     val payableParkingEntry: ParkingLedgerEntry?
         get() {
+            if (!hasActiveParking) return null
             val next = nextParkingEntry
             if (next != null && !next.isPaid && !next.hostedCheckoutUrl.isNullOrBlank()) {
                 return next
@@ -1055,8 +1212,26 @@ class TenantDataStore(
     fun hostedCheckoutUrl(kind: PaymentMethodItem.Kind): String? =
         payableRentEntry(kind)?.hostedCheckoutUrl(kind)
 
+    val visibleNotificationNotices: List<NoticeItem>
+        get() = notices.filter { "notice-${it.id}" !in dismissedNotificationIds }
+
+    val visibleNotificationSigningRequests: List<LeaseSigningRequestItem>
+        get() = leaseSigningRequests.filter { it.status == "pending" && "lease-signing-${it.id}" !in dismissedNotificationIds }
+
+    suspend fun dismissNotification(id: String) {
+        val uid = activeUid ?: error(L("notifications.delete_error"))
+        val token = authSession.ensureValidIdToken() ?: error(L("notifications.delete_error"))
+        val key = android.util.Base64.encodeToString(id.toByteArray(Charsets.UTF_8),
+            android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP or android.util.Base64.NO_PADDING)
+        val updated = restClient.patchDatabaseRoot(idToken = token, body = buildJsonObject {
+            put("users/$uid/notificationDismissals/$key", JsonPrimitive(id))
+        })
+        check(updated) { L("notifications.delete_error") }
+        if (activeUid == uid) dismissedNotificationIds = dismissedNotificationIds + id
+    }
+
     val notificationCenterItems: List<NotificationCenterItem>
-        get() = notices.map { notice ->
+        get() = visibleNotificationNotices.map { notice ->
             NotificationCenterItem(
                 id = "notice-${notice.id}",
                 title = notice.displayTitle,
@@ -1065,10 +1240,12 @@ class TenantDataStore(
                 category = NotificationCenterCategory.Reminder,
                 isUnread = notice.isUnread
             )
+        } + visibleNotificationSigningRequests.map { item ->
+            NotificationCenterItem(id = "lease-signing-${item.id}", title = if (item.language == "fr") "Bail à signer" else "Lease signature required", message = item.propertyLabel, timestamp = if (item.language == "fr") "À signer" else "Ready to sign", category = NotificationCenterCategory.Reminder, isUnread = true)
         }
 
     val unreadNotificationCount: Int
-        get() = unreadNoticeCount
+        get() = visibleNotificationNotices.count { it.isUnread } + visibleNotificationSigningRequests.size
 
     fun handleAuthState(uid: String?) {
         if (uid.isNullOrBlank()) {
@@ -1081,6 +1258,7 @@ class TenantDataStore(
             return
         }
         activeUid = uid
+        observeLeaseSigning(uid)
         debugMaintenanceRequestLog("handleAuthState loading uid $uid")
         scope.launch {
             loadTenantRecord(uid)
@@ -1299,6 +1477,24 @@ class TenantDataStore(
                 debugMaintenanceRequestLog("Failed to mark notice as read at ${notice.databasePath}")
             }
         }
+    }
+
+    suspend fun markAllNoticesRead() {
+        val uid = activeUid ?: return
+        val unread = visibleNotificationNotices.filter { it.isUnread }
+        if (unread.isEmpty()) return
+        val idToken = authSession.ensureValidIdToken() ?: error(L("notifications.mark_read_error"))
+        val openedAt = Instant.now().toString()
+        val updated = restClient.patchDatabaseRoot(idToken = idToken, body = buildJsonObject {
+            unread.forEach { notice ->
+                put("users/$uid/${notice.databasePath}/read", JsonPrimitive(true))
+                put("users/$uid/${notice.databasePath}/readAt", JsonPrimitive(openedAt))
+            }
+        })
+        check(updated) { L("notifications.mark_read_error") }
+        if (activeUid != uid) return
+        val ids = unread.map { it.id }.toSet()
+        notices = notices.map { if (it.id in ids) it.markingRead else it }
     }
 
     fun markNoticeUnread(notice: NoticeItem) {
@@ -1688,21 +1884,16 @@ class TenantDataStore(
         val tenantPath = maintenanceRequestPath(uid = uid, date = requestDate, requestId = request.id)
         val landlordPath = maintenanceRequestPath(uid = landlordUid, date = requestDate, requestId = request.id)
 
-        val tenantUpdated = restClient.putDatabaseValue(
-            path = tenantPath,
-            idToken = idToken,
-            value = JsonNull
-        )
-        val landlordUpdated = restClient.putDatabaseValue(
-            path = landlordPath,
-            idToken = idToken,
-            value = JsonNull
-        )
-        if (!tenantUpdated || !landlordUpdated) {
-            throw IllegalStateException("Unable to delete request.")
-        }
+        require(request.id.isNotBlank() && request.id.none { it in ".#$[]/" }) { "Invalid request identifier." }
+        val deleted = restClient.patchDatabaseRoot(idToken = idToken, body = buildJsonObject {
+            put(tenantPath, JsonNull)
+            put(landlordPath, JsonNull)
+        })
+        if (!deleted) throw IllegalStateException("Unable to delete request.")
+        if (activeUid != uid) return
+        maintenanceRequests = maintenanceRequests.filterNot { it.id == request.id }
+        visibleMaintenanceRequestCount = maxOf(4, minOf(visibleMaintenanceRequestCount, maintenanceRequests.size))
 
-        refresh()
     }
 
     suspend fun sendChatMessage(rawText: String, files: List<PendingChatAttachment> = emptyList()) {
@@ -1935,7 +2126,11 @@ class TenantDataStore(
         return InteracTransferDetails(
             id = intentId,
             chargeId = text("chargeId"),
-            invoiceNumber = text("invoiceNumber"),
+            invoiceNumber = firstNonBlank(
+                text("displayInvoiceNumber"),
+                rentEntries.firstOrNull { it.dueDate == text("dueDate") }?.invoiceNumber.orEmpty(),
+                L("maintenance.invoice.title")
+            ),
             rentMonth = rentMonth,
             recipientEmail = recipientEmail,
             recipientName = text("recipientName"),
@@ -2031,14 +2226,22 @@ class TenantDataStore(
 
     fun updateNotificationSetting(key: NotificationSettingKey, isEnabled: Boolean) {
         val uid = activeUid ?: return
-        val previous = notificationPreferences
+        if (key in notificationSettingsSaving) return
+        val previous = notificationPreferences.isEnabled(key)
         notificationPreferences = notificationPreferences.updating(key, isEnabled)
-
+        notificationSettingsSaving += key
+        notificationSettingsError = null
         scope.launch {
-            val idToken = authSession.ensureValidIdToken()
-            val updated = idToken != null && restClient.updateNotificationSetting(uid, idToken, key.firebaseKey, isEnabled)
+            val updated = try {
+                val idToken = authSession.ensureValidIdToken()
+                idToken != null && restClient.updateNotificationSetting(uid, idToken, key.firebaseKey, isEnabled)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (_: Exception) { false }
+            if (activeUid != uid) return@launch
+            notificationSettingsSaving -= key
             if (!updated) {
-                notificationPreferences = previous
+                notificationPreferences = notificationPreferences.updating(key, previous)
+                notificationSettingsError = L("notification_settings.save_error")
             }
         }
     }
@@ -2060,10 +2263,14 @@ class TenantDataStore(
             rentEntries = emptyList()
             parkingEntries = emptyList()
             notificationPreferences = DoorTreeSampleData.notificationPreferences
+            notificationSettingsSaving = emptySet()
+            notificationSettingsError = null
             pendingInvoices = emptyList()
             invoices = emptyList()
             documents = emptyList()
+            leaseDocumentsError = null
             notices = emptyList()
+            dismissedNotificationIds = emptySet()
             maintenanceRequests = emptyList()
             chatSections = emptyList()
             interacTransferDetails = null
@@ -2089,10 +2296,14 @@ class TenantDataStore(
             rentEntries = emptyList()
             parkingEntries = emptyList()
             notificationPreferences = DoorTreeSampleData.notificationPreferences
+            notificationSettingsSaving = emptySet()
+            notificationSettingsError = null
             pendingInvoices = emptyList()
             invoices = emptyList()
             documents = emptyList()
+            leaseDocumentsError = null
             notices = emptyList()
+            dismissedNotificationIds = emptySet()
             maintenanceRequests = emptyList()
             chatSections = emptyList()
             interacTransferDetails = null
@@ -2137,6 +2348,9 @@ class TenantDataStore(
             rl31NoticesValue = objectValue["RL31Notices"],
             rl31Value = objectValue["RL31"]
         )
+        dismissedNotificationIds = (objectValue["notificationDismissals"] as? JsonObject)?.values
+            ?.mapNotNull { (it as? JsonPrimitive)?.takeIf { value -> value.isString }?.content }?.toSet().orEmpty()
+        documents = documents + uploadedLeaseDocuments()
         notices = parseNotices(objectValue["notices"])
         debugMaintenanceRequestLog("loadTenantRecord pendingInvoices count=${pendingInvoices.size}")
         val chatConversation = parseChatConversation(
@@ -2168,7 +2382,11 @@ class TenantDataStore(
                 ?: DoorTreeSampleData.notificationPreferences.maintenanceUpdates,
             messages = notificationSettings?.get("messages")?.jsonPrimitive?.booleanOrNull
                 ?: DoorTreeSampleData.notificationPreferences.messages,
-            faceID = DoorTreeSampleData.notificationPreferences.faceID
+            faceID = DoorTreeSampleData.notificationPreferences.faceID,
+            tenantNotices = notificationSettings?.get("tenantNotices")?.jsonPrimitive?.booleanOrNull ?: true,
+            rentIncreases = notificationSettings?.get("rentIncreases")?.jsonPrimitive?.booleanOrNull ?: true,
+            rl31Documents = notificationSettings?.get("rl31Documents")?.jsonPrimitive?.booleanOrNull ?: true,
+            leaseSigning = notificationSettings?.get("leaseSigning")?.jsonPrimitive?.booleanOrNull ?: true
         )
         isLoading = false
     }
@@ -2242,6 +2460,7 @@ class TenantDataStore(
     }
 
     private fun reset() {
+        stopObservingLeaseSigning()
         stopObservingChatConversation()
         activeUid = null
         maintenanceRequestPager = null
@@ -2252,10 +2471,14 @@ class TenantDataStore(
         rentEntries = emptyList()
         parkingEntries = emptyList()
         notificationPreferences = DoorTreeSampleData.notificationPreferences
+        notificationSettingsSaving = emptySet()
+        notificationSettingsError = null
         pendingInvoices = emptyList()
         invoices = emptyList()
         documents = emptyList()
+        leaseDocumentsError = null
         notices = emptyList()
+        dismissedNotificationIds = emptySet()
         maintenanceRequests = emptyList()
         chatSections = emptyList()
         interacTransferDetails = null
@@ -2510,6 +2733,12 @@ class TenantDataStore(
                     return@mapNotNull null
                 }
 
+                if (!RentScheduleBuilder.includesLedgerEntry(
+                    status = rentObject["status"].stringValue(),
+                    dueDate = firstNonBlank(rentObject["dueDate"].stringValue(), dueDate),
+                    leaseEnded = tenantRecord?.leaseEnded == true,
+                    endedOn = firstNonBlank(tenantRecord?.leaseEarlyEndDate.orEmpty(), tenantRecord?.leaseEnd.orEmpty())
+                )) return@mapNotNull null
                 rentEntryFromSnapshot(dueDate, rentObject)
             }
             .sortedBy { it.sortDate ?: LocalDate.MIN }
@@ -2521,6 +2750,11 @@ class TenantDataStore(
         return scheduleRoot.entries
             .mapNotNull { (dueDate, value) ->
                 val parkingObject = value as? JsonObject ?: return@mapNotNull null
+                if (!RentScheduleBuilder.includesLedgerEntry(
+                    status = parkingObject["status"].stringValue(), dueDate = firstNonBlank(parkingObject["dueDate"].stringValue(), dueDate),
+                    leaseEnded = !hasActiveParking,
+                    endedOn = tenantRecord?.parkingEndDate.orEmpty()
+                )) return@mapNotNull null
                 parkingEntryFromSnapshot(dueDate, parkingRoot, parkingObject)
             }
             .sortedBy { it.sortDate ?: LocalDate.MIN }
@@ -2727,6 +2961,7 @@ class TenantDataStore(
         }
 
         return RentLedgerEntry(
+            invoiceNumber = snapshot["displayInvoiceNumber"].stringValue(),
             id = fallbackDate,
             dueDate = dueDate,
             dueDateDisplay = formatDate(dueDate),
@@ -3658,6 +3893,7 @@ class TenantDataStore(
             recipientEmail = recipientEmail,
             recipientNumber = recipientNumber,
             issueDate = issueDate,
+            displayInvoiceNumber = snapshot["displayInvoiceNumber"].stringValue(),
             paymentIssueDate = snapshot["issueDate"].stringValue(),
             paymentCompanyId = snapshot["companyId"].stringValue(),
             dueDate = dueDate,

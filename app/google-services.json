@@ -15,6 +15,14 @@
       },
       "oauth_client": [
         {
+          "client_id": "714077093692-llfarvhquacpnd84q2iqumufdmbld0r8.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "codewhale.doortreeandroid",
+            "certificate_hash": "d1ab114e3ef808b4a9d22cecd3143e3771c394b6"
+          }
+        },
+        {
           "client_id": "714077093692-t8gkjnbgoc7j23rut84pkpa0q3q1map8.apps.googleusercontent.com",
           "client_type": 1,
           "android_info": {

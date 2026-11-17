@@ -13,6 +13,8 @@ object RentScheduleBuilder {
         tenantRecord: TenantRecord?,
         leaseDetails: LeaseDetails
     ): List<RentScheduleEntry> {
+        if (tenantRecord?.hasActiveLease != true) return emptyList()
+
         if (rentEntries.isNotEmpty()) {
             return rentEntries
                 .sortedBy { it.sortDate ?: LocalDate.MIN }
@@ -63,6 +65,23 @@ object RentScheduleBuilder {
                 accentBackground = status.accentBackground
             )
         }
+    }
+
+    fun isParkingActive(parkingLeaseEnded: Boolean, unit: String, endDate: String, today: LocalDate = LocalDate.now()): Boolean {
+        if (parkingLeaseEnded || unit.isBlank()) return false
+        val end = runCatching { LocalDate.parse(endDate, parser) }.getOrNull() ?: return true
+        return end.isAfter(today)
+    }
+
+    // Keep cancelled charges out of payment rows and preserve pre-termination arrears.
+    fun includesLedgerEntry(status: String, dueDate: String, leaseEnded: Boolean, endedOn: String): Boolean {
+        val normalizedStatus = status.trim().lowercase(java.util.Locale.ROOT)
+        if (normalizedStatus in setOf("void", "cancelled", "canceled")) return false
+        if (normalizedStatus in setOf("paid", "completed")) return true
+        if (!leaseEnded) return true
+        val cutoff = runCatching { LocalDate.parse(endedOn, parser) }.getOrNull() ?: return true
+        val due = runCatching { LocalDate.parse(dueDate, parser) }.getOrNull() ?: return true
+        return !due.isAfter(cutoff)
     }
 
     private fun liveStatusFor(entry: RentLedgerEntry, dueDate: LocalDate): ScheduleStatus {

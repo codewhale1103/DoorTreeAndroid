@@ -82,7 +82,7 @@ fun InvoiceView(
                         fontWeight = FontWeight.Bold,
                         fontSize = 30.sp
                     )
-                    Text(text = invoice.invoiceNumber, color = DoorTreeTheme.textSecondary)
+                    Text(text = invoice.displayNumber, color = DoorTreeTheme.textSecondary)
                 }
                 InvoiceStatusPill(
                     label = invoiceStatusLabel(invoice),
@@ -159,7 +159,7 @@ private fun InvoiceHeroCard(invoice: PendingInvoiceItem) {
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(
-                text = invoice.propertyName.ifBlank { invoice.recipientName.ifBlank { invoice.invoiceNumber } },
+                text = invoice.propertyName.ifBlank { invoice.recipientName.ifBlank { invoice.displayNumber } },
                 color = DoorTreeTheme.textPrimary
             )
             Text(

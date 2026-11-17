@@ -47,6 +47,27 @@ fun ContentView(
     val pendingInvoiceBadgeCount = tenantDataStore.pendingInvoices.size
     val duePaymentBadgeCount = tenantDataStore.duePaymentCount
 
+    val pushDestination = TenantPushNotifications.destination
+    authSession.user?.uid?.let { TenantPushPermission(it) }
+    LaunchedEffect(pushDestination) {
+        val destination = pushDestination ?: return@LaunchedEffect
+        TenantPushNotifications.consume()
+        if (destination.role != "tenant" || destination.uid != authSession.user?.uid) return@LaunchedEffect
+        showingLease = false
+        showingNotices = false
+        showingNotificationCenter = false
+        showingMaintenanceRequest = false
+        selectedInvoice = null
+        selectedRequest = null
+        when (destination.route) {
+            "chat" -> selectedTab = DoorTreeTab.Chat
+            "requests" -> selectedTab = DoorTreeTab.Requests
+            "payments" -> { selectedTab = DoorTreeTab.Payments; paymentViewMode = PaymentViewMode.Rent }
+            "lease" -> showingLease = true
+            "notifications" -> showingNotificationCenter = true
+        }
+    }
+
     LaunchedEffect(selectedTab) {
         tenantDataStore.setChatOpen(selectedTab == DoorTreeTab.Chat)
     }

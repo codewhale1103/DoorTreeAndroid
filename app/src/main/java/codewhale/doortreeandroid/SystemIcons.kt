@@ -11,6 +11,7 @@ import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.ChatBubble
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CreditCard
 import androidx.compose.material.icons.rounded.CreditScore
@@ -30,6 +31,9 @@ import androidx.compose.material.icons.rounded.IosShare
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.LocalLaundryService
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Logout
+import androidx.compose.material.icons.rounded.Menu
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.NotificationsActive
@@ -64,6 +68,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 fun systemIcon(name: String): ImageVector {
     return when (name) {
         "house.fill" -> Icons.Rounded.Home
+        "line.3.horizontal" -> Icons.Rounded.Menu
+        "arrow.clockwise" -> Icons.Rounded.Refresh
+        "rectangle.portrait.and.arrow.right" -> Icons.Rounded.Logout
         "creditcard.fill", "creditcard.trianglebadge.exclamationmark" -> Icons.Rounded.CreditCard
         "wrench.and.screwdriver.fill", "wrench.and.screwdriver" -> Icons.Rounded.Handyman
         "bubble.left.fill" -> Icons.Rounded.ChatBubble
@@ -119,7 +126,8 @@ fun systemIcon(name: String): ImageVector {
         "arrow.up" -> Icons.Rounded.ArrowUpward
         "faceid" -> Icons.Rounded.Face
         "creditscore" -> Icons.Rounded.CreditScore
-        "pencil" -> Icons.Rounded.Edit
+        "pencil", "signature" -> Icons.Rounded.Edit
+        "checkmark.circle", "checkmark.circle.fill" -> Icons.Rounded.CheckCircle
         else -> Icons.Rounded.ErrorOutline
     }
 }

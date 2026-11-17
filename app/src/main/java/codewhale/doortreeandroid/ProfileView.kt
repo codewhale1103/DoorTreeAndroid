@@ -24,8 +24,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -52,6 +50,7 @@ fun ProfileView(
     tenantDataStore: TenantDataStore,
     onSignOut: () -> Unit
 ) {
+    var showingNotifications by remember { mutableStateOf(false) }
     var showingChangePassword by remember { mutableStateOf(false) }
     var showingDeleteAccountConfirmation by remember { mutableStateOf(false) }
     var showingFinalDeleteAccountConfirmation by remember { mutableStateOf(false) }
@@ -59,6 +58,10 @@ fun ProfileView(
     var isDeletingAccount by remember { mutableStateOf(false) }
     val coroutineScope = rememberCoroutineScope()
     val context = LocalContext.current
+    if (showingNotifications) {
+        NotificationsMenuView(tenantDataStore = tenantDataStore, onBack = { showingNotifications = false })
+        return
+    }
 
             Column(
                 modifier = Modifier
@@ -106,34 +109,15 @@ fun ProfileView(
                     }
                 }
 
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(text = L("profile.notifications"), color = DoorTreeTheme.textSecondary)
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .glassCard(cornerRadius = 20.dp)
-                            .padding(horizontal = 16.dp, vertical = 6.dp),
-                        verticalArrangement = Arrangement.spacedBy(0.dp)
-                    ) {
-                        ProfileToggleRow(
-                            title = L("profile.payment_reminders"),
-                            icon = "bell",
-                            isOn = tenantDataStore.notificationPreferences.paymentReminders,
-                            onToggle = { tenantDataStore.updateNotificationSetting(NotificationSettingKey.PaymentReminders, it) }
-                        )
-                        ProfileToggleRow(
-                            title = L("profile.maintenance_updates"),
-                            icon = "bell",
-                            isOn = tenantDataStore.notificationPreferences.maintenanceUpdates,
-                            onToggle = { tenantDataStore.updateNotificationSetting(NotificationSettingKey.MaintenanceUpdates, it) }
-                        )
-                        ProfileToggleRow(
-                            title = L("profile.messages"),
-                            icon = "bell",
-                            isOn = tenantDataStore.notificationPreferences.messages,
-                            onToggle = { tenantDataStore.updateNotificationSetting(NotificationSettingKey.Messages, it) }
-                        )
-                    }
+                Row(
+                    modifier = Modifier.fillMaxWidth().glassCard(cornerRadius = 20.dp)
+                        .clickable { showingNotifications = true }
+                        .padding(horizontal = 16.dp, vertical = 20.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    ProfileRowLabel(icon = "bell", title = L("notification_settings.title"))
+                    Spacer(modifier = Modifier.weight(1f))
+                    Icon(systemIcon("chevron.right"), contentDescription = null, tint = DoorTreeTheme.textSecondary)
                 }
 
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -336,34 +320,6 @@ fun ProfileView(
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(systemIcon(icon), contentDescription = null, tint = DoorTreeTheme.textSecondary)
                 Text(text = title, color = DoorTreeTheme.textPrimary)
-            }
-        }
-
-        @Composable
-        private fun ProfileToggleRow(
-            title: String,
-            icon: String,
-            isOn: Boolean,
-            onToggle: (Boolean) -> Unit
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                ProfileRowLabel(icon = icon, title = title)
-                Spacer(modifier = Modifier.weight(1f))
-                Switch(
-                    checked = isOn,
-                    onCheckedChange = onToggle,
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = DoorTreeTheme.gradientStart,
-                        checkedTrackColor = DoorTreeTheme.paidBackground,
-                        uncheckedThumbColor = DoorTreeTheme.textSecondary,
-                        uncheckedTrackColor = DoorTreeTheme.pendingBackground
-                    )
-                )
             }
         }
 

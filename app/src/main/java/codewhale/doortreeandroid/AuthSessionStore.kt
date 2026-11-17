@@ -52,6 +52,7 @@ class AuthSessionStore(context: Context) {
     }
 
     fun signOut() {
+        TenantPushNotifications.deactivate(appContext)
         firebaseAuth.signOut()
         currentSession = null
         prefs.edit()

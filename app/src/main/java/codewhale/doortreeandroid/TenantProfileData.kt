@@ -93,7 +93,7 @@ internal suspend fun loadTenantProfile(
         ?: root.child("users/$landlordUid/tenants/$tenantId").get().await().value.asRecord()
     check(tenant.isNotEmpty()) { "This tenant is no longer available" }
     val authUid = tenant.text("authUserId")
-    val propertyId = tenant.text("property").ifBlank { tenant.text("propertyId") }
+    val propertyId = LandlordRecordSupport.propertyId(tenant)
     val documents = tenant["documents"].asRecords().map { (id, record) ->
         TenantProfileDocument(id, record.text("name").ifBlank { "Document" }, record.text("documentType"),
             record.text("date"), record.text("url"), record.text("storagePath"))
@@ -118,12 +118,12 @@ internal suspend fun loadTenantProfile(
             .associateBy { "${it.title}|${it.date}|${it.status}" }.values.sortedByDescending { it.date }
         val charges = ledgerTask.await().asRecords().flatMap { (_, month) ->
             month.asRecords().mapNotNull { (id, record) ->
-                if (authUid.isBlank() || record.text("tenantUid") != authUid || record.text("status") == "void") return@mapNotNull null
+                if (record.text("tenantUid") !in setOf(tenantId, authUid, tenant.text("directoryId")).filter(String::isNotBlank) || record.text("status") == "void") return@mapNotNull null
                 val payments = record["paymentHistory"].asRecords().map { (_, payment) ->
-                    TenantProfilePayment(payment.amount("amount"), payment.text("date"), payment.text("method"))
+                    TenantProfilePayment(payment.amount("amount"), LandlordRecordSupport.date(LandlordRecordSupport.first(payment, "receivedAt", "date", "paidAt")), LandlordRecordSupport.first(payment, "method", "paymentMethod"))
                 }.sortedBy { it.date }
                 TenantProfileCharge(id, record.text("propertyName"), record.text("unitNumber"), record.text("dueDate"),
-                    record.amount("amount"), record.amount("balance"), record.text("status"), record.text("paidAt"), payments)
+                    record.amount("amount"), if (record["balance"] == null) { if (record.text("status") == "paid") 0.0 else record.amount("amount") } else record.amount("balance"), record.text("status"), record.text("paidAt"), payments)
             }
         }.sortedByDescending { it.dueDate }
         TenantProfileData(tenantId, tenant, propertyTask.await(), events,
