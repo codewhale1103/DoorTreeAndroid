@@ -3,6 +3,7 @@ package codewhale.doortreeandroid
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.database.FirebaseDatabase
 import android.util.Log
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.tasks.await
@@ -105,14 +106,32 @@ internal suspend fun loadTenantProfile(
         suspend fun readOptional(path: String, section: String): Any? = try {
             root.child(path).get().await().value
         } catch (exception: Exception) {
+            if (exception is CancellationException) throw exception
             Log.w("TenantProfile", "Could not load $section", exception)
             errors[section] = "Could not load $section. Pull to refresh and try again."
             null
         }
         val propertyTask = async { if (propertyId.isBlank()) emptyMap() else readOptional("users/$landlordUid/properties/$propertyId", "assignment").asRecord() }
         val ledgerTask = async { readOptional("users/$landlordUid/rent/ledger", "rent history") }
-        val paymentTask = async { if (authUid.isBlank()) emptyMap() else readOptional("users/$authUid/rentPayment", "rent payments").asRecord() }
-        val tenantEventsTask = async { if (authUid.isBlank()) null else readOptional("users/$authUid/events", "events") }
+        val linkedUidTask = async {
+            try {
+                TenantProfileAppAccess.linkedUid(landlordUid, authUid) { uid ->
+                    root.child("users/$uid/landlordUID").get().await().value as? String
+                }
+            } catch (exception: Exception) {
+                if (exception is CancellationException) throw exception
+                Log.w("TenantProfile", "Could not verify tenant app access", exception)
+                errors["rent payments"] = "Could not load rent payments. Pull to refresh and try again."
+                errors["events"] = "Could not load all events. Pull to refresh and try again."
+                null
+            }
+        }
+        val paymentTask = async {
+            linkedUidTask.await()?.let { uid -> readOptional("users/$uid/rentPayment", "rent payments").asRecord() } ?: emptyMap()
+        }
+        val tenantEventsTask = async {
+            linkedUidTask.await()?.let { uid -> readOptional("users/$uid/events", "events") }
+        }
 
         val events = (localEvents + parseProfileEvents(tenantEventsTask.await()))
             .associateBy { "${it.title}|${it.date}|${it.status}" }.values.sortedByDescending { it.date }
