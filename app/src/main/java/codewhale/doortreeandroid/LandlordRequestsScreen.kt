@@ -142,7 +142,7 @@ fun LandlordRequestsScreen(kind: String, store: LandlordDataStore, propertyId: S
         }
     }
     selection?.let { selected ->
-        if (kind == "maintenance") PropertyMaintenanceDialog(uid, selectionProperty, selected, LandlordRecordSupport.records(store.propertyRecords[selectionProperty]?.get("concierge")), onDismiss = { selection = null })
+        if (kind == "maintenance") PropertyMaintenanceDialog(uid, selectionProperty, selected, LandlordRecordSupport.records(store.propertyRecords[selectionProperty]?.get("concierge")), onDismiss = { selection = null }, onChanged = { scope.launch { load(true) } })
         else AlertDialog(onDismissRequest = { selection = null }, title = { Text(LandlordRecordSupport.text(selected.data["title"])) },
             text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 for (key in listOf("tenant","property","unit","status","priority","description")) {

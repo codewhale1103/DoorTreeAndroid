@@ -15,6 +15,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Text
@@ -175,7 +177,7 @@ private fun PropertyLine(title: String, subtitle: String, onClick: (() -> Unit)?
 private fun PropertyEmpty(message: String) { Text(message, color = DoorTreeTheme.textSecondary, modifier = Modifier.padding(16.dp)) }
 
 @Composable
-internal fun PropertyMaintenanceDialog(uid: String, propertyId: String, request: PropertyRequest, concierge: List<Pair<String, Map<String, Any?>>>, onDismiss: () -> Unit) {
+internal fun PropertyMaintenanceDialog(uid: String, propertyId: String, request: PropertyRequest, concierge: List<Pair<String, Map<String, Any?>>>, onDismiss: () -> Unit, onChanged: () -> Unit = {}) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     var tab by remember(request.path) { mutableStateOf("Overview") }
@@ -183,13 +185,45 @@ internal fun PropertyMaintenanceDialog(uid: String, propertyId: String, request:
     var workerId by remember(request.path) { mutableStateOf(concierge.firstOrNull()?.first.orEmpty()) }
     var sending by remember(request.path) { mutableStateOf(false) }
     var message by remember(request.path) { mutableStateOf<String?>(null) }
+    var saving by remember(request.path) { mutableStateOf(false) }
+    var confirmingDelete by remember(request.path) { mutableStateOf(false) }
+    fun mutate(action: String) {
+        if (saving) return
+        saving = true
+        message = null
+        scope.launch {
+            try {
+                mutateLandlordMaintenance(request.path, action)
+                onChanged()
+                onDismiss()
+            } catch (exception: Exception) {
+                message = exception.localizedMessage ?: L("landlord.maintenance.failed")
+            } finally { saving = false }
+        }
+    }
+    if (confirmingDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmingDelete = false },
+            title = { Text(L("landlord.maintenance.delete")) },
+            text = { Text(L("landlord.maintenance.delete_confirm")) },
+            confirmButton = { TextButton(onClick = { confirmingDelete = false; mutate("delete") }) { Text(L("landlord.maintenance.delete"), color = DoorTreeTheme.destructive) } },
+            dismissButton = { TextButton(onClick = { confirmingDelete = false }) { Text(L("landlord.maintenance.cancel")) } }
+        )
+    }
     val data = request.data
 
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!saving) onDismiss() },
         title = { Text(if (choosing) "Send to Concierge" else request.issue) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (!choosing) {
+                    if (!LandlordRecordSupport.isClosed(pText(data, "status"))) {
+                        Button(enabled = !saving && !sending, onClick = { mutate("complete") }) { Text(L("landlord.maintenance.complete")) }
+                    }
+                    TextButton(enabled = !saving && !sending, onClick = { confirmingDelete = true }) { Text(L("landlord.maintenance.delete"), color = DoorTreeTheme.destructive) }
+                    if (saving) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
                 if (choosing) {
                     Text("Email this request and completion link to an assigned concierge.", color = DoorTreeTheme.textSecondary)
                     concierge.forEach { (id, worker) ->
@@ -231,7 +265,7 @@ internal fun PropertyMaintenanceDialog(uid: String, propertyId: String, request:
         confirmButton = {
             if (choosing || tab == "Overview") {
             TextButton(
-                enabled = !sending && if (choosing) workerId.isNotBlank() else concierge.isNotEmpty() && request.path.startsWith("users/") && !request.path.contains("/properties/") && !LandlordRecordSupport.isClosed(pText(data, "status")),
+                enabled = !saving && !sending && if (choosing) workerId.isNotBlank() else concierge.isNotEmpty() && request.path.startsWith("users/") && !request.path.contains("/properties/") && !LandlordRecordSupport.isClosed(pText(data, "status")),
                 onClick = {
                     if (!choosing) { choosing = true; message = null }
                     else scope.launch {
@@ -262,6 +296,29 @@ internal fun PropertyMaintenanceDialog(uid: String, propertyId: String, request:
             ) { Text(if (choosing) { if (sending) "Sending…" else "Send" } else "Send to Concierge") }
             }
         },
-        dismissButton = { TextButton(onClick = { if (choosing) choosing = false else onDismiss() }) { Text(if (choosing) "Back" else "Close") } }
+        dismissButton = { TextButton(enabled = !saving, onClick = { if (choosing) choosing = false else onDismiss() }) { Text(if (choosing) "Back" else "Close") } }
     )
+}
+
+private suspend fun mutateLandlordMaintenance(sourcePath: String, action: String) {
+    val user = FirebaseAuth.getInstance().currentUser ?: error("Sign in to manage maintenance requests.")
+    val token = user.getIdToken(false).await().token ?: error("Could not verify your sign-in.")
+    withContext(Dispatchers.IO) {
+        val connection = URL("https://us-central1-doortree-44647.cloudfunctions.net/mutateLandlordMaintenanceRequest").openConnection() as HttpURLConnection
+        try {
+            connection.requestMethod = "POST"
+            connection.setRequestProperty("Authorization", "Bearer $token")
+            connection.setRequestProperty("Content-Type", "application/json")
+            connection.connectTimeout = 15000
+            connection.readTimeout = 30000
+            connection.doOutput = true
+            val body = JSONObject().put("data", JSONObject().put("sourcePath", sourcePath).put("action", action))
+            connection.outputStream.use { it.write(body.toString().toByteArray()) }
+            val stream = if (connection.responseCode in 200..299) connection.inputStream else connection.errorStream
+            val response = JSONObject(stream?.bufferedReader()?.use { it.readText() }.orEmpty().ifBlank { "{}" })
+            check(response.optJSONObject("result")?.optBoolean("success") == true) {
+                response.optJSONObject("error")?.optString("message") ?: "Could not update this request. Please try again."
+            }
+        } finally { connection.disconnect() }
+    }
 }

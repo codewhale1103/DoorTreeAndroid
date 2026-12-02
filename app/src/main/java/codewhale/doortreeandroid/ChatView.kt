@@ -2,8 +2,6 @@ package codewhale.doortreeandroid
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -254,7 +253,6 @@ fun ChatView(tenantDataStore: TenantDataStore) {
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ChatBubble(
     message: ChatMessageItem,
@@ -265,13 +263,13 @@ private fun ChatBubble(
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
             Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Column {
-                if (message.text.isNotBlank()) Text(
+                if (message.text.isNotBlank()) SelectionContainer { Text(
                     text = message.text,
                     color = DoorTreeTheme.textPrimary,
                     modifier = Modifier
                         .liquidGlassSurface(cornerRadius = 22.dp, tint = DoorTreeTheme.gradientStart.copy(alpha = 0.92f))
                         .padding(horizontal = 16.dp, vertical = 14.dp)
-                )
+                ) }
                 ChatAttachmentsView(message.attachments)
                 }
                 Text(text = message.timestamp, color = DoorTreeTheme.textSecondary)
@@ -289,20 +287,19 @@ private fun ChatBubble(
             }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Column {
-                if (message.text.isNotBlank()) Text(
+                if (message.text.isNotBlank()) SelectionContainer { Text(
                     text = message.text,
                     color = DoorTreeTheme.textPrimary,
                     modifier = Modifier
-                        .combinedClickable(
-                            onClick = {},
-                            onLongClick = { onReport(message) }
-                        )
                         .liquidGlassSurface(cornerRadius = 22.dp)
                         .padding(horizontal = 16.dp, vertical = 14.dp)
-                )
+                ) }
                 ChatAttachmentsView(message.attachments)
                 }
-                Text(text = message.timestamp, color = DoorTreeTheme.textSecondary)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(text = message.timestamp, color = DoorTreeTheme.textSecondary)
+                    TextButton(onClick = { onReport(message) }) { Text(L("Report")) }
+                }
             }
         }
     }

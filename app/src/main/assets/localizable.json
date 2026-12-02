@@ -1,6 +1,116 @@
 {
   "sourceLanguage": "en",
   "strings": {
+  "landlord.maintenance.complete": {
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Mark as Complete"
+        }
+      },
+      "fr": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Marquer comme terminée"
+        }
+      },
+      "fr-CA": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Marquer comme terminée"
+        }
+      }
+    }
+  },
+  "landlord.maintenance.delete": {
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Delete Request"
+        }
+      },
+      "fr": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Supprimer la demande"
+        }
+      },
+      "fr-CA": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Supprimer la demande"
+        }
+      }
+    }
+  },
+  "landlord.maintenance.delete_confirm": {
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Delete this maintenance request? This cannot be undone."
+        }
+      },
+      "fr": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Supprimer cette demande de maintenance ? Cette action est irréversible."
+        }
+      },
+      "fr-CA": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Supprimer cette demande de maintenance ? Cette action est irréversible."
+        }
+      }
+    }
+  },
+  "landlord.maintenance.cancel": {
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Cancel"
+        }
+      },
+      "fr": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Annuler"
+        }
+      },
+      "fr-CA": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Annuler"
+        }
+      }
+    }
+  },
+  "landlord.maintenance.failed": {
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Could not update this request. Please try again."
+        }
+      },
+      "fr": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Impossible de modifier cette demande. Veuillez réessayer."
+        }
+      },
+      "fr-CA": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Impossible de modifier cette demande. Veuillez réessayer."
+        }
+      }
+    }
+  },
     "landlord_notifications.settings": {
       "localizations": {
         "en": {

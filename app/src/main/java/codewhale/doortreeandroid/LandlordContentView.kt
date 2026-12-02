@@ -35,6 +35,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -582,7 +583,7 @@ internal fun LandlordConversationScreen(id: String, store: LandlordDataStore) {
                     Column(Modifier.fillMaxWidth(0.82f)
                         .background(if (message.isIncoming) DoorTreeTheme.backgroundSecondary else DoorTreeTheme.gradientStart.copy(alpha = 0.22f), RoundedCornerShape(17.dp))
                         .padding(12.dp)) {
-                        if (message.text.isNotBlank()) Text(message.text, color = DoorTreeTheme.textPrimary)
+                        if (message.text.isNotBlank()) SelectionContainer { Text(message.text, color = DoorTreeTheme.textPrimary) }
                         ChatAttachmentsView(message.attachments)
                     }
                 }
